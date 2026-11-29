@@ -5,6 +5,8 @@ This module is the Python library transport: attach a host, drain issued
 specs, ingest host-reported results. HTTP/OpenAPI lives in `kav_sdk.http`
 (D-026). Event-driven dispatch (D-030) starts host runs without blocking
 the control plane. Declared wall time is honored as `status=timeout` (D-039).
+Reported `cost_actual` over the declared budget is an operational finding
+on ingest (D-041); KAV does not rewrite the host status.
 """
 from __future__ import annotations
 

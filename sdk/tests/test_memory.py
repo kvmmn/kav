@@ -208,6 +208,106 @@ def test_completed_ingest_does_not_auto_distill(mem):
     assert mem.active_findings() == []
 
 
+def test_cost_actual_over_manifest_ceiling_writes_budget_finding(mem):
+    from kav_sdk.tools import make_kav_tools
+
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    mem.save_manifest(manifest())
+    mem.save_spec(spec("exp-b07001"))
+    over = ExperimentResult(
+        experiment_id="exp-b07001", status="completed",
+        evidence=Evidence(metric_value=0.03, cost_actual={"compute_hours": 3}),
+    )
+    out = tools["ingest_result"](over.model_dump_json())
+    assert "BUDGET" in out
+    assert mem.get_experiment("exp-b07001")["status"] == "completed"
+    assert mem.get_experiment("exp-b07001")["metric_value"] == pytest.approx(0.03)
+    alerts = mem.active_findings(kinds=["operational"])
+    assert len(alerts) == 1
+    assert alerts[0].finding_id == "fnd-budget-b07001"
+    assert "budget-exceeded" in alerts[0].tags
+    assert "compute_hours" in alerts[0].tags
+    assert alerts[0].confidence == 0.8
+    assert "manifest" in alerts[0].statement
+    again = tools["ingest_result"](over.model_dump_json())
+    assert "BUDGET" in again
+    assert len(mem.active_findings(kinds=["operational"])) == 1
+
+
+def test_cost_actual_uses_spec_limit_over_manifest(mem):
+    from kav_sdk.tools import make_kav_tools
+
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    mem.save_manifest(manifest())
+    bounded = spec("exp-b07002").model_copy(
+        update={"budget": Budget(max_compute_hours=1)}
+    )
+    mem.save_spec(bounded)
+    over = ExperimentResult(
+        experiment_id="exp-b07002", status="completed",
+        evidence=Evidence(metric_value=0.03, cost_actual={"compute_hours": 1.5}),
+    )
+    tools["ingest_result"](over.model_dump_json())
+    alerts = mem.active_findings(kinds=["operational"])
+    assert len(alerts) == 1
+    assert "spec" in alerts[0].statement
+    assert mem.get_experiment("exp-b07002")["status"] == "completed"
+
+
+def test_cost_actual_within_limit_or_omitted_does_not_write(mem):
+    from kav_sdk.tools import make_kav_tools
+
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    mem.save_manifest(manifest())
+    mem.save_spec(spec("exp-b07003"))
+    mem.save_spec(spec("exp-b07004"))
+    within = ExperimentResult(
+        experiment_id="exp-b07003", status="completed",
+        evidence=Evidence(metric_value=0.03, cost_actual={"compute_hours": 1.5}),
+    )
+    omitted = result("exp-b07004", value=0.03)
+    assert "BUDGET" not in tools["ingest_result"](within.model_dump_json())
+    assert "BUDGET" not in tools["ingest_result"](omitted.model_dump_json())
+    assert mem.active_findings(kinds=["operational"]) == []
+
+
+def test_omitted_budget_dimension_is_unbounded(mem):
+    from kav_sdk.tools import make_kav_tools
+
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    mem.save_manifest(manifest())
+    mem.save_spec(spec("exp-b07005"))
+    huge_cost = ExperimentResult(
+        experiment_id="exp-b07005", status="completed",
+        evidence=Evidence(
+            metric_value=0.03,
+            cost_actual={"cost_units": 999, "wall_time_seconds": 10_000},
+        ),
+    )
+    out = tools["ingest_result"](huge_cost.model_dump_json())
+    assert "BUDGET" not in out
+    assert mem.active_findings(kinds=["operational"]) == []
+
+
+def test_failed_overspend_writes_both_findings(mem):
+    from kav_sdk.tools import make_kav_tools
+
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    mem.save_manifest(manifest())
+    mem.save_spec(spec("exp-b07006"))
+    failed = ExperimentResult(
+        experiment_id="exp-b07006", status="failed",
+        evidence=Evidence(cost_actual={"compute_hours": 4}),
+        error={"code": "host_error", "message": "evaluator crashed after overspend"},
+    )
+    out = tools["ingest_result"](failed.model_dump_json())
+    assert "FINDING" in out
+    assert "BUDGET" in out
+    assert {f.kind.value for f in mem.active_findings()} == {
+        "inconclusive", "operational",
+    }
+
+
 def test_timeout_and_rejected_ingest_write_findings(mem):
     from kav_sdk.tools import make_kav_tools
 

@@ -507,3 +507,28 @@ def test_declared_wall_time_still_completes_fast_host(mem):
     assert runner.drain_pending() == 1
     assert mem.get_experiment("exp-ada701")["status"] == "completed"
     runner.close()
+
+
+def test_drain_records_budget_finding_when_host_reports_overspend(mem):
+    def overspend(_params):
+        return ExperimentResult(
+            experiment_id="exp-ada801",
+            status="completed",
+            evidence=Evidence(
+                metric_value=0.03, cost_actual={"compute_hours": 5}
+            ),
+        )
+
+    runner = HostRunner(mem, SimulatedHost(manifest(), space(), overspend))
+    runner.attach()
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    tools["issue_spec"](spec("exp-ada801").model_dump_json())
+    assert runner.drain_pending() == 1
+    row = mem.get_experiment("exp-ada801")
+    assert row["status"] == "completed"
+    assert row["metric_value"] == pytest.approx(0.03)
+    alerts = mem.active_findings(kinds=["operational"])
+    assert len(alerts) == 1
+    assert alerts[0].finding_id == "fnd-budget-ada801"
+    assert "budget-exceeded" in alerts[0].tags
+    runner.close()

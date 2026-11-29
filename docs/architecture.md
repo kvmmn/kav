@@ -156,6 +156,9 @@ Each project receives an isolated SQLite store (Law 4, ADR-002):
   `failed` / `timeout` / `rejected` write one `inconclusive` finding with
   experiment lineage. Completed results stay agent-distilled. KAV does not
   reinterpret a missing measurement as refuted (Law 1).
+- **Reported cost_actual** vs declared budget (principle 8.11 / D-041):
+  if a reported dimension exceeds the spec budget, else the manifest
+  ceiling, ingest writes one `operational` finding. Status is not rewritten.
 - **Promotion policy** is pluggable (ADR-004 Q2 / D-028 / D-032 / D-033): the
   host chooses per project via optional `policy.promotion` on the manifest
   (`manual` default if omitted, or `auto_guarded`) and optional
@@ -180,7 +183,9 @@ Each project receives an isolated SQLite store (Law 4, ADR-002):
   `execution_policy.max_inflight`; omitted keeps the local value. Sequential
   `drain_pending` remains for halt-safe convenience. Declared
   `max_wall_time_seconds` (spec budget, else manifest ceiling) is honored as
-  `status=timeout`; omitted wall time stays unbounded.
+  `status=timeout`; omitted wall time stays unbounded. Host-reported
+  `cost_actual` over those same declared limits writes one `operational`
+  finding on ingest (D-041 / principle 8.11); status is not rewritten.
 - No cross-project reads or writes in v0.1
 
 The data model is tagged for a future optional shared-prior layer, but sharing
@@ -193,10 +198,10 @@ requires a new ADR — never an implicit shortcut.
 | Component | Location | Notes |
 |-----------|----------|-------|
 | Contract models | `sdk/kav_sdk/models.py` | Pydantic; enforces Laws 1–3 in validation |
-| Project memory | `sdk/kav_sdk/memory.py` | SQLite per project; `pending_specs()` FIFO; in-flight + wakes (D-030); finding-always on non-completed ingest (D-040) |
-| Host adapter | `sdk/kav_sdk/adapter.py` | In-process projection of the four operations; `SimulatedHost` + `HostRunner` (D-025); `dispatch_pending` / `collect_finished` (D-030); declared wall-time timeout (D-039) |
+| Project memory | `sdk/kav_sdk/memory.py` | SQLite per project; `pending_specs()` FIFO; in-flight + wakes (D-030); finding-always on non-completed ingest (D-040); reported cost_actual overspend finding (D-041) |
+| Host adapter | `sdk/kav_sdk/adapter.py` | In-process projection of the four operations; `SimulatedHost` + `HostRunner` (D-025); `dispatch_pending` / `collect_finished` (D-030); declared wall-time timeout (D-039); reported cost_actual overspend finding (D-041) |
 | HTTP adapter | `sdk/kav_sdk/http.py` | OpenAPI 3.0 projection of the same four operations; stdlib server + `HttpHostAdapter` (D-026) |
-| Whitelisted tools | `sdk/kav_sdk/tools.py` | Eight deterministic tools wrapping SDK + memory (`resume_strategy` and `rejuvenate` are human-gated; `promote` is the human override; ingest auto-distills non-completed runs, D-040) |
+| Whitelisted tools | `sdk/kav_sdk/tools.py` | Eight deterministic tools wrapping SDK + memory (`resume_strategy` and `rejuvenate` are human-gated; `promote` is the human override; ingest auto-distills non-completed runs, D-040, and overspend `cost_actual`, D-041) |
 | Agent harness | `sdk/kav_sdk/agent.py` | Deep Agents on LangGraph (ADR-001); raw-graph escape hatch preserved |
 
 Tools are restricted to contract-shaped operations. Shell access, host filesystem

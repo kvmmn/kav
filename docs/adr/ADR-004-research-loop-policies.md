@@ -25,7 +25,11 @@ rich-digest off-desk row cap; omitted keeps the local value (default 30).
   keeps local values (default 2). Declared wall time is honored as a timeout
   result (D-039): spec `budget.max_wall_time_seconds`, else the manifest
   ceiling; omitted stays unbounded. KAV stops waiting; it does not kill the
-  host evaluator.
+  host evaluator. Reported `cost_actual` is honored as a Law 2 finding
+  (D-041 / principle 8.11): if a reported dimension exceeds the spec budget,
+  else the manifest ceiling, ingest writes one `operational` finding.
+  Status and metric stay as the host reported them (Law 1). Omitted actuals
+  and omitted limits stay unbounded.
 - Promotion policy is a **pluggable component** with two V1 modes:
   - `manual` (default): every promotion requires human approval.
   - `auto_guarded`: auto-promote only when improvement exceeds threshold on N
@@ -51,6 +55,6 @@ rich-digest off-desk row cap; omitted keeps the local value (default 30).
   `circuit_policy.threshold`; omitted keeps local values (default 3).
 
 ## Laws check
-L1 ✓ host still measures · L2 ✓ declared wall time is enforced as timeout ·
+L1 ✓ host still measures · L2 ✓ declared wall time is timeout; reported cost_actual over budget is an operational finding ·
 L3 ✓ every route produces lineage-traced findings · L4 ✓ all memory
 project-local · L5 ✓ no new host demands.

@@ -466,6 +466,94 @@ class ProjectMemory:
         self.save_finding(finding)
         return finding
 
+    _COST_ACTUAL_TO_BUDGET = (
+        ("wall_time_seconds", "max_wall_time_seconds"),
+        ("cost_units", "max_cost_units"),
+        ("compute_hours", "max_compute_hours"),
+    )
+
+    def declared_limit(self, spec: ExperimentSpec, field: str) -> int | float | None:
+        """Spec budget field if set, else the manifest ceiling (D-039 / D-041)."""
+        spec_val = getattr(spec.budget, field)
+        if spec_val is not None:
+            return spec_val
+        manifest = self.get_manifest()
+        if manifest is None:
+            return None
+        return getattr(manifest.constraints.max_budget_per_experiment, field)
+
+    def record_budget_finding(
+        self, result: ExperimentResult
+    ) -> ResearchFinding | None:
+        """Distill an operational finding when reported cost_actual exceeds declared budget (D-041).
+
+        Principle 8.11 / Law 2: host-reported `cost_actual` is compared to the
+        spec budget, else the manifest ceiling, per dimension. Omitted actuals
+        and omitted limits are unbounded. Status and metric_value stay as the
+        host reported them (Law 1). Idempotent on finding_id.
+        """
+        actual = result.evidence.cost_actual
+        if actual is None:
+            return None
+        row = self.get_experiment(result.experiment_id)
+        if row is None:
+            raise KeyError(f"unknown experiment: {result.experiment_id}")
+        spec = ExperimentSpec.model_validate_json(row["spec"])
+        breaches: list[dict[str, Any]] = []
+        for actual_field, budget_field in self._COST_ACTUAL_TO_BUDGET:
+            reported = getattr(actual, actual_field)
+            if reported is None:
+                continue
+            limit = self.declared_limit(spec, budget_field)
+            if limit is None:
+                continue
+            if reported > limit:
+                breaches.append(
+                    {
+                        "dimension": actual_field,
+                        "actual": reported,
+                        "limit": limit,
+                        "source": (
+                            "spec"
+                            if getattr(spec.budget, budget_field) is not None
+                            else "manifest"
+                        ),
+                    }
+                )
+        if not breaches:
+            return None
+        suffix = result.experiment_id.removeprefix("exp-")
+        fid = f"fnd-budget-{suffix}"[:68]
+        if self._finding_exists(fid):
+            existing = self.conn.execute(
+                "SELECT data FROM findings WHERE finding_id=?", (fid,)
+            ).fetchone()
+            return ResearchFinding.model_validate_json(existing["data"]) if existing else None
+        parts = [
+            f"{b['dimension']} {b['actual']} > {b['limit']} ({b['source']})"
+            for b in breaches
+        ]
+        cost = actual.cost_units
+        finding = ResearchFinding(
+            finding_id=fid,
+            project_id=self.project_id,
+            experiment_id=result.experiment_id,
+            hypothesis_id=spec.hypothesis_id,
+            kind="operational",
+            statement=(
+                f"Experiment {result.experiment_id} exceeded declared budget: "
+                + "; ".join(parts)
+            ),
+            confidence=0.8,
+            tags=list(dict.fromkeys(
+                ["budget-exceeded", *[b["dimension"] for b in breaches]]
+            )),
+            conditions={"config_snapshot": {"breaches": breaches}},
+            metrics={"cost_units": cost} if cost is not None else {},
+        )
+        self.save_finding(finding)
+        return finding
+
     def evaluate_circuit_breaker(self, result: ExperimentResult) -> bool:
         """Halt + operational alert when N similar consecutive failures land (D-027 / D-037).
 

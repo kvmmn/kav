@@ -82,10 +82,13 @@ def make_kav_tools(memory: ProjectMemory) -> list[Any]:
 
         Failed/timeout/rejected runs also distill one `inconclusive` finding
         (D-040 / ADR-004 Q3). Completed results stay agent-distilled.
+        Reported `cost_actual` that exceeds the declared budget writes one
+        `operational` finding (D-041); status is not rewritten.
         """
         result = ExperimentResult.model_validate_json(result_json)
         memory.save_result(result)
         recorded = memory.record_noncompletion_finding(result)
+        budgeted = memory.record_budget_finding(result)
         halted = memory.evaluate_circuit_breaker(result)
         rejuvenated = memory.evaluate_rejuvenation()
         if halted:
@@ -94,6 +97,8 @@ def make_kav_tools(memory: ProjectMemory) -> list[Any]:
                 "circuit-breaker alert recorded"
             )
         extra = " FINDING" if recorded else ""
+        if budgeted:
+            extra += " BUDGET"
         if rejuvenated:
             extra += " REJUVENATED"
         return f"RECORDED {result.experiment_id} status={result.status.value}{extra}"
