@@ -29,7 +29,10 @@ rich-digest off-desk row cap; omitted keeps the local value (default 30).
   (D-041 / principle 8.11): if a reported dimension exceeds the spec budget,
   else the manifest ceiling, ingest writes one `operational` finding.
   Status and metric stay as the host reported them (Law 1). Omitted actuals
-  and omitted limits stay unbounded.
+  and omitted limits stay unbounded. At issue, omitted spec budget
+  dimensions inherit that same manifest ceiling (D-042) so the stored
+  spec — and the spec the host receives — carries its bound. Declared
+  spec limits stay. Specs that exceed still fail validation.
 - Promotion policy is a **pluggable component** with two V1 modes:
   - `manual` (default): every promotion requires human approval.
   - `auto_guarded`: auto-promote only when improvement exceeds threshold on N
@@ -55,6 +58,6 @@ rich-digest off-desk row cap; omitted keeps the local value (default 30).
   `circuit_policy.threshold`; omitted keeps local values (default 3).
 
 ## Laws check
-L1 ✓ host still measures · L2 ✓ declared wall time is timeout; reported cost_actual over budget is an operational finding ·
+L1 ✓ host still measures · L2 ✓ declared wall time is timeout; omitted spec budget inherits the manifest ceiling at issue; reported cost_actual over budget is an operational finding ·
 L3 ✓ every route produces lineage-traced findings · L4 ✓ all memory
 project-local · L5 ✓ no new host demands.

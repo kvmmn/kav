@@ -5,7 +5,7 @@ these models are the Python projection (ADR-003).
 """
 from kav_sdk.models import (
     ParamType, ResultStatus, FindingKind, SpecValidationError,
-    validate_spec_against_project,
+    validate_spec_against_project, inherit_spec_budget,
     ProjectManifest, Objective, Constraints, Budget, EvaluatorDecl, PolicyDecl,
     SearchSpace, Parameter, Domain,
     ExperimentSpec, Change, Reproducibility,
@@ -20,6 +20,7 @@ __all__ = [
     "ExperimentSpec", "Change", "Reproducibility",
     "ExperimentResult", "Evidence", "CostActual", "ArtifactRef", "ErrorInfo",
     "ResearchFinding", "Metrics",
+    "inherit_spec_budget",
 ]
 __version__ = "0.1.0"
 from kav_sdk.models import Budget as _B  # noqa: F401  (already exported above)

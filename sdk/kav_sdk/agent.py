@@ -46,10 +46,13 @@ YOUR LOOP:
 - Form ONE falsifiable hypothesis from a gap in knowledge.
 - Draft an ExperimentSpec as JSON matching the contract; check_spec() it;
   if INVALID, fix and re-check; if VALID, issue_spec() it. Note: the spec's
-  reproducibility object requires a "seed" (integer).
+  reproducibility object requires a "seed" (integer). issue_spec fills any
+  omitted budget dimension from the manifest ceiling (D-042); declared
+  spec limits stay.
 - After results arrive (ingest_result by the runner), failed/timeout/rejected
   already have an `inconclusive` finding (D-040). If the host reported
-  cost_actual above the spec budget (else the manifest ceiling), ingest
+  cost_actual above the spec budget (else the manifest ceiling; after
+  D-042 the issued spec usually already carries that ceiling), ingest
   also wrote an `operational` budget-exceeded finding (D-041); do not
   rewrite the host status. For completed evidence, analyze and
   record_finding() with kind confirmed/refuted/harmful and full lineage.

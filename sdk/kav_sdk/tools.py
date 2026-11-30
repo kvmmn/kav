@@ -12,7 +12,7 @@ from typing import Any
 
 from kav_sdk import (
     ExperimentResult, ExperimentSpec, ResearchFinding,
-    validate_spec_against_project,
+    inherit_spec_budget, validate_spec_against_project,
 )
 from kav_sdk.memory import ProjectMemory
 
@@ -67,13 +67,21 @@ def make_kav_tools(memory: ProjectMemory) -> list[Any]:
             return f"INVALID: {e}"
 
     def issue_spec(spec_json: str) -> str:
-        """DESIGN→AWAIT_EXECUTION: persist a validated spec; host picks it up."""
+        """DESIGN→AWAIT_EXECUTION: persist a validated spec; host picks it up.
+
+        Omitted budget dimensions are filled from the manifest ceiling
+        (D-042 / Law 2) so the stored spec carries its bound. Declared
+        spec limits stay; exceeding the ceiling still fails check_spec.
+        """
         if memory.is_halted():
             return "HALTED: circuit breaker — human must resume_strategy before issuing"
         verdict = check_spec(spec_json)
         if verdict != "VALID":
             return verdict
         spec = ExperimentSpec.model_validate_json(spec_json)
+        manifest = memory.get_manifest()
+        if manifest is not None:
+            spec = inherit_spec_budget(spec, manifest)
         memory.save_spec(spec)
         return f"ISSUED {spec.experiment_id}"
 

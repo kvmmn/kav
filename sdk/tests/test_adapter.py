@@ -509,6 +509,26 @@ def test_declared_wall_time_still_completes_fast_host(mem):
     runner.close()
 
 
+def test_runner_passes_inherited_budget_to_host(mem):
+    seen: dict[str, float | None] = {}
+
+    class Capture(SimulatedHost):
+        def run_experiment(self, spec):
+            seen["max_compute_hours"] = spec.budget.max_compute_hours
+            return super().run_experiment(spec)
+
+    runner = HostRunner(mem, Capture(manifest(), space(), true_metric))
+    runner.attach()
+    mem.save_spec(spec("exp-ada901"))
+    assert runner.drain_pending() == 1
+    assert seen["max_compute_hours"] == 2
+    stored = ExperimentSpec.model_validate_json(
+        mem.get_experiment("exp-ada901")["spec"]
+    )
+    assert stored.budget.max_compute_hours is None
+    runner.close()
+
+
 def test_drain_records_budget_finding_when_host_reports_overspend(mem):
     def overspend(_params):
         return ExperimentResult(

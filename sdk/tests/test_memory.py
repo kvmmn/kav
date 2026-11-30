@@ -344,6 +344,51 @@ def test_dissimilar_failures_do_not_halt(mem):
     assert mem.consecutive_similar_failures() == 1
 
 
+def test_issue_inherits_omitted_budget_from_manifest(mem):
+    from kav_sdk.tools import make_kav_tools
+
+    mem.save_manifest(manifest())
+    mem.save_search_space(space())
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    assert tools["issue_spec"](spec("exp-b08001").model_dump_json()).startswith("ISSUED")
+    stored = ExperimentSpec.model_validate_json(
+        mem.get_experiment("exp-b08001")["spec"]
+    )
+    assert stored.budget.max_compute_hours == 2
+    assert stored.budget.max_wall_time_seconds is None
+    assert stored.budget.max_cost_units is None
+
+
+def test_issue_keeps_declared_tighter_budget(mem):
+    from kav_sdk.tools import make_kav_tools
+
+    mem.save_manifest(manifest())
+    mem.save_search_space(space())
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    bounded = spec("exp-b08002").model_copy(
+        update={"budget": Budget(max_compute_hours=1)}
+    )
+    assert tools["issue_spec"](bounded.model_dump_json()).startswith("ISSUED")
+    stored = ExperimentSpec.model_validate_json(
+        mem.get_experiment("exp-b08002")["spec"]
+    )
+    assert stored.budget.max_compute_hours == 1
+    assert stored.budget.max_wall_time_seconds is None
+
+
+def test_issue_still_rejects_budget_over_manifest(mem):
+    from kav_sdk.tools import make_kav_tools
+
+    mem.save_manifest(manifest())
+    mem.save_search_space(space())
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    over = spec("exp-b08003").model_copy(
+        update={"budget": Budget(max_compute_hours=5)}
+    )
+    assert tools["issue_spec"](over.model_dump_json()).startswith("INVALID")
+    assert mem.get_experiment("exp-b08003") is None
+
+
 def test_issue_spec_refused_until_resume(mem):
     from kav_sdk.tools import make_kav_tools
 

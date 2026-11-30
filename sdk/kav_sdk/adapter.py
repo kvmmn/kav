@@ -6,7 +6,9 @@ specs, ingest host-reported results. HTTP/OpenAPI lives in `kav_sdk.http`
 (D-026). Event-driven dispatch (D-030) starts host runs without blocking
 the control plane. Declared wall time is honored as `status=timeout` (D-039).
 Reported `cost_actual` over the declared budget is an operational finding
-on ingest (D-041); KAV does not rewrite the host status.
+on ingest (D-041); KAV does not rewrite the host status. Omitted spec
+budget dimensions inherit the manifest ceiling at issue and again before
+the host run (D-042) so the host receives a bounded spec.
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ from kav_sdk.models import (
     ProjectManifest,
     ResultStatus,
     SearchSpace,
+    inherit_spec_budget,
 )
 from kav_sdk.tools import make_kav_tools
 
@@ -243,6 +246,9 @@ class HostRunner:
         )
 
     def _invoke_host(self, spec: ExperimentSpec) -> ExperimentResult:
+        manifest = self.memory.get_manifest()
+        if manifest is not None:
+            spec = inherit_spec_budget(spec, manifest)
         raw = self.adapter.run_experiment(spec)
         return self.adapter.report_result(raw)
 

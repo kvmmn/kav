@@ -41,6 +41,26 @@ class Budget(BaseModel):
                 return False
         return True
 
+    def inherit_omitted(self, ceiling: "Budget") -> "Budget":
+        """Fill omitted limits from ceiling; declared limits stay (D-042 / Law 2)."""
+        return Budget(
+            max_wall_time_seconds=(
+                self.max_wall_time_seconds
+                if self.max_wall_time_seconds is not None
+                else ceiling.max_wall_time_seconds
+            ),
+            max_cost_units=(
+                self.max_cost_units
+                if self.max_cost_units is not None
+                else ceiling.max_cost_units
+            ),
+            max_compute_hours=(
+                self.max_compute_hours
+                if self.max_compute_hours is not None
+                else ceiling.max_compute_hours
+            ),
+        )
+
 
 # ------------------------------------------------------- ProjectManifest
 @_strict
@@ -284,6 +304,23 @@ def validate_spec_against_project(
         pass
     if not manifest.constraints.max_budget_per_experiment.covers(spec.budget):
         raise SpecValidationError("Law 2: spec budget exceeds manifest limits")
+
+
+def inherit_spec_budget(
+    spec: ExperimentSpec, manifest: ProjectManifest
+) -> ExperimentSpec:
+    """Copy omitted spec budget fields from the manifest ceiling (D-042).
+
+    Declared spec limits stay. Specs that exceed still fail
+    `validate_spec_against_project`. Dimensions omitted on both stay
+    unbounded.
+    """
+    filled = spec.budget.inherit_omitted(
+        manifest.constraints.max_budget_per_experiment
+    )
+    if filled == spec.budget:
+        return spec
+    return spec.model_copy(update={"budget": filled})
 
 
 # ------------------------------------------------------- ExperimentResult

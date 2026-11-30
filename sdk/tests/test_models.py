@@ -6,7 +6,8 @@ from kav_sdk import (
     Budget, Change, Constraints, Domain, EvaluatorDecl, ExperimentResult,
     ExperimentSpec, FindingKind, Objective, Parameter, PolicyDecl,
     ProjectManifest, Reproducibility, ResearchFinding, ResultStatus,
-    SearchSpace, validate_spec_against_project, SpecValidationError,
+    SearchSpace, inherit_spec_budget, validate_spec_against_project,
+    SpecValidationError,
 )
 
 
@@ -125,6 +126,26 @@ def test_budget_covers_logic():
     assert big.covers(small)
     assert not small.covers(big)
     assert not unlimited.covers(small)  # None cannot cover a concrete limit
+
+
+def test_budget_inherit_omitted_from_ceiling():
+    ceiling = Budget(max_compute_hours=2, max_wall_time_seconds=30)
+    filled = Budget().inherit_omitted(ceiling)
+    assert filled.max_compute_hours == 2
+    assert filled.max_wall_time_seconds == 30
+    assert filled.max_cost_units is None
+    tighter = Budget(max_compute_hours=1).inherit_omitted(ceiling)
+    assert tighter.max_compute_hours == 1
+    assert tighter.max_wall_time_seconds == 30
+    unchanged = ceiling.inherit_omitted(Budget(max_compute_hours=9, max_wall_time_seconds=1))
+    assert unchanged.max_compute_hours == 2
+    assert unchanged.max_wall_time_seconds == 30
+    empty_ceiling = Budget().inherit_omitted(Budget())
+    assert empty_ceiling.max_compute_hours is None
+    s = spec(budget=Budget())
+    inherited = inherit_spec_budget(s, manifest())
+    assert inherited.budget.max_compute_hours == 2
+    assert inherited.experiment_id == s.experiment_id
 
 
 # ---- graduated autonomy via manifest (D-032)

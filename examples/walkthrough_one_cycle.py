@@ -59,6 +59,8 @@ spec = ExperimentSpec(
 print("3. VALIDATE:", tools["check_spec"](spec.model_dump_json()))
 
 print("4. ISSUE:", tools["issue_spec"](spec.model_dump_json()))
+issued = ExperimentSpec.model_validate_json(mem.get_experiment("exp-walk001")["spec"])
+assert issued.budget.max_compute_hours == 2, "D-042: omitted spec budget inherits manifest ceiling"
 
 print("5. DISPATCH host run (async; agent continues other hypotheses)")
 print("   STARTED:", runner.dispatch_pending(), "in-flight spec(s)")
