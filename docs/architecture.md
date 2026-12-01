@@ -192,7 +192,9 @@ Each project receives an isolated SQLite store (Law 4, ADR-002):
   finding on ingest (D-041 / principle 8.11); status is not rewritten.
   `issue_spec` copies omitted budget dimensions from the manifest
   ceiling onto the stored spec (D-042) so the issued spec itself is
-  bounded when the host declared a ceiling.
+  bounded when the host declared a ceiling. The HTTP client uses that
+  declared wall time as the experiment POST timeout (D-043); omitted
+  wall time stays unbounded on that call.
 - No cross-project reads or writes in v0.1
 
 The data model is tagged for a future optional shared-prior layer, but sharing
@@ -207,7 +209,7 @@ requires a new ADR — never an implicit shortcut.
 | Contract models | `sdk/kav_sdk/models.py` | Pydantic; enforces Laws 1–3 in validation |
 | Project memory | `sdk/kav_sdk/memory.py` | SQLite per project; `pending_specs()` FIFO; in-flight + wakes (D-030); finding-always on non-completed ingest (D-040); reported cost_actual overspend finding (D-041) |
 | Host adapter | `sdk/kav_sdk/adapter.py` | In-process projection of the four operations; `SimulatedHost` + `HostRunner` (D-025); `dispatch_pending` / `collect_finished` (D-030); declared wall-time timeout (D-039); reported cost_actual overspend finding (D-041); omitted spec budget inherits the manifest ceiling (D-042) |
-| HTTP adapter | `sdk/kav_sdk/http.py` | OpenAPI 3.0 projection of the same four operations; stdlib server + `HttpHostAdapter` (D-026) |
+| HTTP adapter | `sdk/kav_sdk/http.py` | OpenAPI 3.0 projection of the same four operations; stdlib server + `HttpHostAdapter` (D-026); experiment POST honors declared wall time (D-043) |
 | Whitelisted tools | `sdk/kav_sdk/tools.py` | Eight deterministic tools wrapping SDK + memory (`resume_strategy` and `rejuvenate` are human-gated; `promote` is the human override; ingest auto-distills non-completed runs, D-040, and overspend `cost_actual`, D-041; `issue_spec` inherits omitted budget from the manifest, D-042) |
 | Agent harness | `sdk/kav_sdk/agent.py` | Deep Agents on LangGraph (ADR-001); raw-graph escape hatch preserved |
 

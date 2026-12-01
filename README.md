@@ -30,7 +30,9 @@ on failed/timeout/rejected ingest (one `inconclusive` finding with lineage)
 + **reported `cost_actual`** over the declared budget writes one
 `operational` finding on ingest (status unchanged) + **inherited spec
 budget** (`issue_spec` copies omitted budget dimensions from the host
-manifest ceiling onto the stored spec).
+manifest ceiling onto the stored spec) + **HTTP experiment POST**
+honors declared `max_wall_time_seconds` as the socket timeout (omitted
+wall time stays unbounded on that call).
 Contracts, SDK, memory, and the deterministic research cycle are implemented;
 live LLM-driven cycles remain experimental.
 
@@ -66,7 +68,7 @@ Hypothesis → Bounded Experiment → Trusted Evidence → Memory → Better Hyp
 | Execute | Host (adapter) | Runs experiment; KAV never touches the evaluator |
 | Ingest | Host → KAV | `ExperimentResult` — measurement as reported, failures included |
 | Distill | KAV | `ResearchFinding` — durable knowledge with lineage |
-| Promote | Policy (V1) | Host manifest `policy.promotion`: `manual` (default, human `promote` tool) or `auto_guarded` (D-028 / D-032); optional `min_delta` / `confirmations` (D-033); optional desk tunables (D-036); optional `digest_cap` (D-038); optional `max_inflight` (D-035); optional `circuit_breaker` (D-037); declared wall time as `timeout` (D-039); finding-always on non-completed ingest (D-040); reported `cost_actual` overspend finding (D-041); omitted spec budget inherits the manifest ceiling (D-042) |
+| Promote | Policy (V1) | Host manifest `policy.promotion`: `manual` (default, human `promote` tool) or `auto_guarded` (D-028 / D-032); optional `min_delta` / `confirmations` (D-033); optional desk tunables (D-036); optional `digest_cap` (D-038); optional `max_inflight` (D-035); optional `circuit_breaker` (D-037); declared wall time as `timeout` (D-039); finding-always on non-completed ingest (D-040); reported `cost_actual` overspend finding (D-041); omitted spec budget inherits the manifest ceiling (D-042); HTTP experiment POST honors declared wall time (D-043) |
 
 See [docs/architecture.md](docs/architecture.md) for control-plane vs.
 execution-plane separation and adapter operations.

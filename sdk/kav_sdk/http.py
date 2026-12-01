@@ -1,6 +1,9 @@
 """HTTP/OpenAPI v0.1 projection of the four adapter operations (D-026).
 
 Stdlib only. Payload JSON Schemas in contracts/ remain canonical (ADR-003).
+`HttpHostAdapter.run_experiment` honors declared wall time as the HTTP
+timeout (D-043); omitted wall time stays unbounded. Other operations keep
+the constructor timeout.
 """
 from __future__ import annotations
 
@@ -15,7 +18,16 @@ from urllib.parse import urlparse
 from pydantic import ValidationError
 
 from kav_sdk.adapter import HostAdapter
-from kav_sdk.models import ExperimentResult, ExperimentSpec, ProjectManifest, SearchSpace
+from kav_sdk.models import (
+    ErrorInfo,
+    ExperimentResult,
+    ExperimentSpec,
+    ProjectManifest,
+    ResultStatus,
+    SearchSpace,
+)
+
+_UNSET = object()
 
 _OPENAPI_NAME = "adapter-http.openapi.json"
 _CONTRACTS_DIR = Path(__file__).resolve().parents[2] / "contracts"
@@ -150,9 +162,17 @@ class HttpHostAdapter:
         self._port = parsed.port or (443 if parsed.scheme == "https" else 80)
         self._timeout = timeout
 
-    def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        *,
+        timeout: float | None | object = _UNSET,
+    ) -> Any:
         payload = _json_bytes(body) if body is not None else None
-        conn = HTTPConnection(self._host, self._port, timeout=self._timeout)
+        conn_timeout = self._timeout if timeout is _UNSET else timeout
+        conn = HTTPConnection(self._host, self._port, timeout=conn_timeout)
         try:
             headers = {"Accept": "application/json"}
             if payload is not None:
@@ -176,9 +196,37 @@ class HttpHostAdapter:
         return SearchSpace.model_validate(self._request("GET", "/v0.1/search-space"))
 
     def run_experiment(self, spec: ExperimentSpec) -> ExperimentResult:
-        return ExperimentResult.model_validate(
-            self._request("POST", "/v0.1/experiments", spec.model_dump(mode="json"))
-        )
+        """POST the spec; honor declared wall time as the HTTP timeout (D-043).
+
+        Spec `budget.max_wall_time_seconds` is the socket timeout. Omitted
+        wall time stays unbounded — the constructor timeout does not apply
+        to this call. Manifest / search-space / report keep that constructor
+        timeout. On socket timeout KAV returns `status=timeout` and does
+        not kill the host evaluator (Law 1); it stops waiting (Law 2).
+        """
+        wall = spec.budget.max_wall_time_seconds
+        try:
+            return ExperimentResult.model_validate(
+                self._request(
+                    "POST",
+                    "/v0.1/experiments",
+                    spec.model_dump(mode="json"),
+                    timeout=wall,
+                )
+            )
+        except TimeoutError:
+            return ExperimentResult(
+                experiment_id=spec.experiment_id,
+                status=ResultStatus.timeout,
+                error=ErrorInfo(
+                    code="wall_time_exceeded",
+                    message=(
+                        f"HTTP run exceeded declared max_wall_time_seconds={wall}"
+                        if wall is not None
+                        else "HTTP run timed out with no declared wall time"
+                    ),
+                ),
+            )
 
     def report_result(self, result: ExperimentResult) -> ExperimentResult:
         return ExperimentResult.model_validate(

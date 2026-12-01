@@ -48,7 +48,8 @@ YOUR LOOP:
   if INVALID, fix and re-check; if VALID, issue_spec() it. Note: the spec's
   reproducibility object requires a "seed" (integer). issue_spec fills any
   omitted budget dimension from the manifest ceiling (D-042); declared
-  spec limits stay.
+  spec limits stay. HTTP run_experiment honors declared wall time as
+  the request timeout (D-043); omitted wall time stays unbounded there.
 - After results arrive (ingest_result by the runner), failed/timeout/rejected
   already have an `inconclusive` finding (D-040). If the host reported
   cost_actual above the spec budget (else the manifest ceiling; after

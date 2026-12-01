@@ -1,9 +1,11 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043)."""
+import time
+
 import pytest
 
 from kav_sdk import (
-    Change, Constraints, Domain, EvaluatorDecl, ExperimentResult, ExperimentSpec,
-    Evidence, Objective, Parameter, ProjectManifest, SearchSpace,
+    Budget, Change, Constraints, Domain, EvaluatorDecl, ExperimentResult,
+    ExperimentSpec, Evidence, Objective, Parameter, ProjectManifest, SearchSpace,
 )
 from kav_sdk.adapter import HostAdapter, HostRunner, SimulatedHost
 from kav_sdk.http import AdapterServer, HttpHostAdapter, load_openapi
@@ -144,3 +146,61 @@ def test_http_failed_run_is_ingested(mem):
         row = mem.get_experiment("exp-http01")
         assert row["status"] == "failed"
         assert mem.pending_specs() == []
+
+
+def test_http_run_omitted_wall_ignores_constructor_timeout():
+    def slow(_params):
+        time.sleep(0.8)
+        return true_metric({"lr": 0.02})
+
+    inner = SimulatedHost(manifest(), space(), slow)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url, timeout=0.3)
+        result = remote.run_experiment(spec("exp-http20"))
+        assert result.status.value == "completed"
+        assert result.evidence.metric_value == pytest.approx(true_metric({"lr": 0.02}))
+
+
+def test_http_run_declared_wall_times_out():
+    def hang(_params):
+        time.sleep(30)
+        return 0.5
+
+    inner = SimulatedHost(manifest(), space(), hang)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        bounded = spec("exp-http21").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=1)}
+        )
+        result = remote.run_experiment(bounded)
+        assert result.status.value == "timeout"
+        assert result.error is not None
+        assert result.error.code == "wall_time_exceeded"
+
+
+def test_http_run_declared_wall_still_completes_fast_host():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url, timeout=0.3)
+        bounded = spec("exp-http22").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=5)}
+        )
+        result = remote.run_experiment(bounded)
+        assert result.status.value == "completed"
+
+
+def test_host_runner_http_omitted_wall_ignores_constructor_timeout(mem):
+    def slow(_params):
+        time.sleep(0.8)
+        return true_metric({"lr": 0.02})
+
+    inner = SimulatedHost(manifest(), space(), slow)
+    with AdapterServer(inner) as srv:
+        runner = HostRunner(mem, HttpHostAdapter(srv.base_url, timeout=0.3))
+        runner.attach()
+        tools = {t.__name__: t for t in make_kav_tools(mem)}
+        assert tools["issue_spec"](spec("exp-http23").model_dump_json()).startswith("ISSUED")
+        assert runner.drain_pending() == 1
+        row = mem.get_experiment("exp-http23")
+        assert row["status"] == "completed"
+        runner.close()

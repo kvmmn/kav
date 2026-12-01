@@ -8,7 +8,9 @@ the control plane. Declared wall time is honored as `status=timeout` (D-039).
 Reported `cost_actual` over the declared budget is an operational finding
 on ingest (D-041); KAV does not rewrite the host status. Omitted spec
 budget dimensions inherit the manifest ceiling at issue and again before
-the host run (D-042) so the host receives a bounded spec.
+the host run (D-042) so the host receives a bounded spec. HTTP
+`run_experiment` uses that declared wall time as the socket timeout
+(D-043); omitted wall time stays unbounded on the experiment POST.
 """
 from __future__ import annotations
 
