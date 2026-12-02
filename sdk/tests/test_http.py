@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043, D-044)."""
 import time
 
 import pytest
@@ -204,3 +204,75 @@ def test_host_runner_http_omitted_wall_ignores_constructor_timeout(mem):
         row = mem.get_experiment("exp-http23")
         assert row["status"] == "completed"
         runner.close()
+
+
+def _manifest_with_wall(seconds=1):
+    return ProjectManifest(
+        project_id="numerai-demo", name="Demo",
+        objective=Objective(metric="correlation", direction="maximize", baseline=0.021),
+        constraints=Constraints(
+            max_budget_per_experiment={
+                "max_compute_hours": 2,
+                "max_wall_time_seconds": seconds,
+            }
+        ),
+        evaluator=EvaluatorDecl(owned_by="host"),
+    )
+
+
+class _CaptureHost:
+    """Wrap a HostAdapter and remember the spec the HTTP server received."""
+
+    def __init__(self, inner):
+        self.inner = inner
+        self.posted = None
+
+    def manifest(self):
+        return self.inner.manifest()
+
+    def search_space(self):
+        return self.inner.search_space()
+
+    def run_experiment(self, spec):
+        self.posted = spec
+        return self.inner.run_experiment(spec)
+
+    def report_result(self, result):
+        return self.inner.report_result(result)
+
+
+def test_http_run_posts_inherited_budget():
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(30), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        result = remote.run_experiment(spec("exp-http24"))
+        assert result.status.value == "completed"
+        assert capture.posted is not None
+        assert capture.posted.budget.max_wall_time_seconds == 30
+        assert capture.posted.budget.max_compute_hours == 2
+        assert spec("exp-http24").budget.max_wall_time_seconds is None
+
+
+def test_http_run_omitted_wall_uses_manifest_ceiling():
+    def hang(_params):
+        time.sleep(30)
+        return 0.5
+
+    inner = SimulatedHost(_manifest_with_wall(1), space(), hang)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        result = remote.run_experiment(spec("exp-http25"))
+        assert result.status.value == "timeout"
+        assert result.error is not None
+        assert result.error.code == "wall_time_exceeded"
+
+
+def test_http_run_declared_wall_beats_manifest_ceiling_for_timeout():
+    inner = SimulatedHost(_manifest_with_wall(1), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url, timeout=0.3)
+        bounded = spec("exp-http26").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=5)}
+        )
+        result = remote.run_experiment(bounded)
+        assert result.status.value == "completed"

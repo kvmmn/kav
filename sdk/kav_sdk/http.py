@@ -1,8 +1,9 @@
 """HTTP/OpenAPI v0.1 projection of the four adapter operations (D-026).
 
 Stdlib only. Payload JSON Schemas in contracts/ remain canonical (ADR-003).
-`HttpHostAdapter.run_experiment` honors declared wall time as the HTTP
-timeout (D-043); omitted wall time stays unbounded. Other operations keep
+`HttpHostAdapter.run_experiment` inherits omitted spec budget from the
+host manifest (D-044) and uses the filled wall time as the HTTP timeout
+(D-043). Dimensions omitted on both stay unbounded. Other operations keep
 the constructor timeout.
 """
 from __future__ import annotations
@@ -25,6 +26,7 @@ from kav_sdk.models import (
     ProjectManifest,
     ResultStatus,
     SearchSpace,
+    inherit_spec_budget,
 )
 
 _UNSET = object()
@@ -196,21 +198,24 @@ class HttpHostAdapter:
         return SearchSpace.model_validate(self._request("GET", "/v0.1/search-space"))
 
     def run_experiment(self, spec: ExperimentSpec) -> ExperimentResult:
-        """POST the spec; honor declared wall time as the HTTP timeout (D-043).
+        """POST the spec; inherit omitted budget, then honor wall as timeout.
 
-        Spec `budget.max_wall_time_seconds` is the socket timeout. Omitted
-        wall time stays unbounded — the constructor timeout does not apply
-        to this call. Manifest / search-space / report keep that constructor
-        timeout. On socket timeout KAV returns `status=timeout` and does
-        not kill the host evaluator (Law 1); it stops waiting (Law 2).
+        GET the host manifest and copy omitted budget dimensions onto the
+        posted spec (D-044 / D-042). Filled `max_wall_time_seconds` is the
+        socket timeout (D-043). Dimensions omitted on both stay unbounded
+        — the constructor timeout does not apply to this call. Manifest /
+        search-space / report keep that constructor timeout. On socket
+        timeout KAV returns `status=timeout` and does not kill the host
+        evaluator (Law 1); it stops waiting (Law 2).
         """
-        wall = spec.budget.max_wall_time_seconds
+        posted = inherit_spec_budget(spec, self.manifest())
+        wall = posted.budget.max_wall_time_seconds
         try:
             return ExperimentResult.model_validate(
                 self._request(
                     "POST",
                     "/v0.1/experiments",
-                    spec.model_dump(mode="json"),
+                    posted.model_dump(mode="json"),
                     timeout=wall,
                 )
             )
