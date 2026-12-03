@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043, D-044)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043, D-044, D-045)."""
 import time
 
 import pytest
@@ -276,3 +276,56 @@ def test_http_run_declared_wall_beats_manifest_ceiling_for_timeout():
         )
         result = remote.run_experiment(bounded)
         assert result.status.value == "completed"
+
+
+def _raw_post_spec(base_url, posted):
+    from http.client import HTTPConnection
+    from urllib.parse import urlparse
+
+    parsed = urlparse(base_url)
+    conn = HTTPConnection(parsed.hostname, parsed.port, timeout=5)
+    conn.request(
+        "POST",
+        "/v0.1/experiments",
+        body=posted.model_dump_json(),
+        headers={"Content-Type": "application/json"},
+    )
+    resp = conn.getresponse()
+    status = resp.status
+    body = resp.read().decode("utf-8")
+    conn.close()
+    return status, body
+
+
+def test_http_server_posts_inherited_budget():
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(30), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        status, _body = _raw_post_spec(srv.base_url, spec("exp-http30"))
+        assert status == 200
+        assert capture.posted is not None
+        assert capture.posted.budget.max_wall_time_seconds == 30
+        assert capture.posted.budget.max_compute_hours == 2
+        assert spec("exp-http30").budget.max_wall_time_seconds is None
+
+
+def test_http_server_declared_budget_stays():
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(30), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        bounded = spec("exp-http31").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=5, max_compute_hours=1)}
+        )
+        status, _body = _raw_post_spec(srv.base_url, bounded)
+        assert status == 200
+        assert capture.posted is not None
+        assert capture.posted.budget.max_wall_time_seconds == 5
+        assert capture.posted.budget.max_compute_hours == 1
+
+
+def test_http_server_both_omitted_stay_unbounded():
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        status, _body = _raw_post_spec(srv.base_url, spec("exp-http32"))
+        assert status == 200
+        assert capture.posted is not None
+        assert capture.posted.budget.max_wall_time_seconds is None
+        assert capture.posted.budget.max_compute_hours == 2

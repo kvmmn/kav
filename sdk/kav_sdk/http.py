@@ -3,8 +3,10 @@
 Stdlib only. Payload JSON Schemas in contracts/ remain canonical (ADR-003).
 `HttpHostAdapter.run_experiment` inherits omitted spec budget from the
 host manifest (D-044) and uses the filled wall time as the HTTP timeout
-(D-043). Dimensions omitted on both stay unbounded. Other operations keep
-the constructor timeout.
+(D-043). The HTTP server applies the same inherit on POST /experiments
+(D-045) so a caller that skipped the KAV client still sends a bounded
+spec to the evaluator. Dimensions omitted on both stay unbounded. Other
+operations keep the constructor timeout.
 """
 from __future__ import annotations
 
@@ -106,7 +108,8 @@ def make_handler(adapter: HostAdapter) -> type[BaseHTTPRequestHandler]:
                 except ValidationError as exc:
                     self._send(400, {"error": {"code": "invalid_spec", "message": str(exc)[:500]}})
                     return
-                result = adapter.run_experiment(spec)
+                filled = inherit_spec_budget(spec, adapter.manifest())
+                result = adapter.run_experiment(filled)
                 self._send(200, result.model_dump(mode="json"))
                 return
             if path == "/v0.1/results":
