@@ -34,7 +34,8 @@ manifest ceiling onto the stored spec) + **HTTP experiment POST**
 inherits that same omitted budget from the host manifest and honors
 the filled `max_wall_time_seconds` as the socket timeout; the HTTP
 server applies the same inherit on POST `/experiments` so a non-KAV
-caller still delivers a bounded spec (dimensions omitted on both stay
+caller still delivers a bounded spec, and **rejects** a declared spec
+budget that exceeds the host ceiling (dimensions omitted on both stay
 unbounded on that call).
 Contracts, SDK, memory, and the deterministic research cycle are implemented;
 live LLM-driven cycles remain experimental.
@@ -71,7 +72,7 @@ Hypothesis → Bounded Experiment → Trusted Evidence → Memory → Better Hyp
 | Execute | Host (adapter) | Runs experiment; KAV never touches the evaluator |
 | Ingest | Host → KAV | `ExperimentResult` — measurement as reported, failures included |
 | Distill | KAV | `ResearchFinding` — durable knowledge with lineage |
-| Promote | Policy (V1) | Host manifest `policy.promotion`: `manual` (default, human `promote` tool) or `auto_guarded` (D-028 / D-032); optional `min_delta` / `confirmations` (D-033); optional desk tunables (D-036); optional `digest_cap` (D-038); optional `max_inflight` (D-035); optional `circuit_breaker` (D-037); declared wall time as `timeout` (D-039); finding-always on non-completed ingest (D-040); reported `cost_actual` overspend finding (D-041); omitted spec budget inherits the manifest ceiling (D-042); HTTP experiment POST honors declared wall time (D-043) and inherits omitted budget from the host manifest (D-044); HTTP server inherits omitted budget before the inner adapter (D-045) |
+| Promote | Policy (V1) | Host manifest `policy.promotion`: `manual` (default, human `promote` tool) or `auto_guarded` (D-028 / D-032); optional `min_delta` / `confirmations` (D-033); optional desk tunables (D-036); optional `digest_cap` (D-038); optional `max_inflight` (D-035); optional `circuit_breaker` (D-037); declared wall time as `timeout` (D-039); finding-always on non-completed ingest (D-040); reported `cost_actual` overspend finding (D-041); omitted spec budget inherits the manifest ceiling (D-042); HTTP experiment POST honors declared wall time (D-043) and inherits omitted budget from the host manifest (D-044); HTTP server inherits omitted budget before the inner adapter (D-045) and rejects declared budget over the host ceiling (D-046) |
 
 See [docs/architecture.md](docs/architecture.md) for control-plane vs.
 execution-plane separation and adapter operations.

@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043, D-044, D-045)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043, D-044, D-045, D-046)."""
 import time
 
 import pytest
@@ -166,7 +166,7 @@ def test_http_run_declared_wall_times_out():
         time.sleep(30)
         return 0.5
 
-    inner = SimulatedHost(manifest(), space(), hang)
+    inner = SimulatedHost(_manifest_with_wall(30), space(), hang)
     with AdapterServer(inner) as srv:
         remote = HttpHostAdapter(srv.base_url)
         bounded = spec("exp-http21").model_copy(
@@ -179,7 +179,7 @@ def test_http_run_declared_wall_times_out():
 
 
 def test_http_run_declared_wall_still_completes_fast_host():
-    inner = SimulatedHost(manifest(), space(), true_metric)
+    inner = SimulatedHost(_manifest_with_wall(30), space(), true_metric)
     with AdapterServer(inner) as srv:
         remote = HttpHostAdapter(srv.base_url, timeout=0.3)
         bounded = spec("exp-http22").model_copy(
@@ -267,15 +267,15 @@ def test_http_run_omitted_wall_uses_manifest_ceiling():
         assert result.error.code == "wall_time_exceeded"
 
 
-def test_http_run_declared_wall_beats_manifest_ceiling_for_timeout():
+def test_http_run_declared_budget_over_ceiling_raises():
     inner = SimulatedHost(_manifest_with_wall(1), space(), true_metric)
     with AdapterServer(inner) as srv:
         remote = HttpHostAdapter(srv.base_url, timeout=0.3)
-        bounded = spec("exp-http26").model_copy(
+        over = spec("exp-http26").model_copy(
             update={"budget": Budget(max_wall_time_seconds=5)}
         )
-        result = remote.run_experiment(bounded)
-        assert result.status.value == "completed"
+        with pytest.raises(RuntimeError, match="Law 2"):
+            remote.run_experiment(over)
 
 
 def _raw_post_spec(base_url, posted):
@@ -328,4 +328,30 @@ def test_http_server_both_omitted_stay_unbounded():
         assert status == 200
         assert capture.posted is not None
         assert capture.posted.budget.max_wall_time_seconds is None
+        assert capture.posted.budget.max_compute_hours == 2
+
+
+def test_http_server_rejects_declared_budget_over_ceiling():
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(30), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        over = spec("exp-http33").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=60, max_compute_hours=9)}
+        )
+        status, body = _raw_post_spec(srv.base_url, over)
+        assert status == 400
+        assert "budget_exceeded" in body
+        assert "Law 2" in body
+        assert capture.posted is None
+
+
+def test_http_server_declared_budget_at_ceiling_runs():
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(30), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        at = spec("exp-http34").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=30, max_compute_hours=2)}
+        )
+        status, _body = _raw_post_spec(srv.base_url, at)
+        assert status == 200
+        assert capture.posted is not None
+        assert capture.posted.budget.max_wall_time_seconds == 30
         assert capture.posted.budget.max_compute_hours == 2

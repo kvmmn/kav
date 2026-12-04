@@ -11,7 +11,9 @@ budget dimensions inherit the manifest ceiling at issue and again before
 the host run (D-042) so the host receives a bounded spec. HTTP
 `run_experiment` inherits omitted budget from the host manifest
 (D-044) and uses the filled wall time as the socket timeout (D-043);
-dimensions omitted on both stay unbounded on the experiment POST.
+the HTTP server inherits omitted budget (D-045) and rejects declared
+budget over the host ceiling (D-046); dimensions omitted on both stay
+unbounded on the experiment POST.
 """
 from __future__ import annotations
 
