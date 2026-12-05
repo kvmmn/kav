@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043, D-044, D-045, D-046)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-047)."""
 import time
 
 import pytest
@@ -355,3 +355,53 @@ def test_http_server_declared_budget_at_ceiling_runs():
         assert capture.posted is not None
         assert capture.posted.budget.max_wall_time_seconds == 30
         assert capture.posted.budget.max_compute_hours == 2
+
+
+def test_http_server_rejects_unknown_parameter():
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        bad = spec("exp-http40").model_copy(
+            update={"changes": [Change(parameter="dropout", value=0.1)]}
+        )
+        status, body = _raw_post_spec(srv.base_url, bad)
+        assert status == 400
+        assert "search_space_violation" in body
+        assert "unknown parameter" in body
+        assert capture.posted is None
+
+
+def test_http_server_rejects_frozen_parameter():
+    frozen = SearchSpace(
+        project_id="numerai-demo",
+        parameters=[Parameter(
+            name="lr", type="number", mutable=False,
+            domain=Domain(kind="range", min=0.001, max=0.1),
+        )],
+        defaults={"lr": 0.01},
+    )
+    capture = _CaptureHost(SimulatedHost(manifest(), frozen, true_metric))
+    with AdapterServer(capture) as srv:
+        status, body = _raw_post_spec(srv.base_url, spec("exp-http41"))
+        assert status == 400
+        assert "search_space_violation" in body
+        assert "frozen" in body
+        assert capture.posted is None
+
+
+def test_http_server_rejects_out_of_domain_change():
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        status, body = _raw_post_spec(srv.base_url, spec("exp-http42", lr=0.5))
+        assert status == 400
+        assert "search_space_violation" in body
+        assert "outside domain" in body
+        assert capture.posted is None
+
+
+def test_http_server_in_domain_change_still_runs():
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        status, _body = _raw_post_spec(srv.base_url, spec("exp-http43", lr=0.02))
+        assert status == 200
+        assert capture.posted is not None
+        assert capture.posted.changes[0].value == 0.02

@@ -74,7 +74,7 @@
             }
           },
           "400": {
-            "description": "Body failed ExperimentSpec validation, or declared budget exceeds the host ceiling (Law 2)",
+            "description": "Body failed ExperimentSpec validation, declared budget exceeds the host ceiling, or the spec is outside the host search space (Law 2)",
             "content": {
               "application/json": {
                 "schema": {

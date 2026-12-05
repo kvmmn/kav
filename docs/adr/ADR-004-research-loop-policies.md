@@ -37,8 +37,9 @@ rich-digest off-desk row cap; omitted keeps the local value (default 30).
   POST (D-044) and honors the filled wall time as the experiment POST
   timeout (D-043); the HTTP server applies the same inherit on POST
   `/experiments` (D-045) so a non-KAV caller still delivers a bounded
-  spec, and rejects a declared spec budget that exceeds the host
-  ceiling (D-046); dimensions omitted on both stay unbounded on that
+  spec, rejects a declared spec budget that exceeds the host
+  ceiling (D-046), and validates the spec against the host search
+  space (D-047); dimensions omitted on both stay unbounded on that
   call (constructor timeout still applies to manifest / search-space /
   report).
 - Promotion policy is a **pluggable component** with two V1 modes:
@@ -66,6 +67,6 @@ rich-digest off-desk row cap; omitted keeps the local value (default 30).
   `circuit_policy.threshold`; omitted keeps local values (default 3).
 
 ## Laws check
-L1 ✓ host still measures · L2 ✓ declared wall time is timeout (HostRunner wait and HTTP experiment POST); omitted spec budget inherits the manifest ceiling at issue, on the HTTP client POST, and again on the HTTP server before the inner adapter; a declared spec budget over that ceiling is rejected on POST `/experiments`; reported cost_actual over budget is an operational finding ·
+L1 ✓ host still measures · L2 ✓ declared wall time is timeout (HostRunner wait and HTTP experiment POST); omitted spec budget inherits the manifest ceiling at issue, on the HTTP client POST, and again on the HTTP server before the inner adapter; a declared spec budget over that ceiling is rejected on POST `/experiments`; unknown / frozen / out-of-domain changes are rejected on POST `/experiments`; reported cost_actual over budget is an operational finding ·
 L3 ✓ every route produces lineage-traced findings · L4 ✓ all memory
 project-local · L5 ✓ no new host demands.

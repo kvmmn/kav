@@ -5,8 +5,10 @@ Stdlib only. Payload JSON Schemas in contracts/ remain canonical (ADR-003).
 host manifest (D-044) and uses the filled wall time as the HTTP timeout
 (D-043). The HTTP server applies the same inherit on POST /experiments
 (D-045) so a caller that skipped the KAV client still sends a bounded
-spec to the evaluator, and rejects a declared spec budget that exceeds
-the host ceiling (D-046 / Law 2) before the inner adapter runs.
+spec to the evaluator, rejects a declared spec budget that exceeds
+the host ceiling (D-046 / Law 2), and runs full search-space validation
+(D-047 / Law 2) before the inner adapter runs. Unknown, frozen, or
+out-of-domain changes — and project_id mismatch — return 400.
 Dimensions omitted on both stay unbounded. Other operations keep the
 constructor timeout.
 """
@@ -30,7 +32,9 @@ from kav_sdk.models import (
     ProjectManifest,
     ResultStatus,
     SearchSpace,
+    SpecValidationError,
     inherit_spec_budget,
+    validate_spec_against_project,
 )
 
 _UNSET = object()
@@ -59,6 +63,13 @@ def load_openapi() -> dict[str, Any]:
 
 def _json_bytes(payload: Any) -> bytes:
     return json.dumps(payload, default=str).encode("utf-8")
+
+
+def _spec_error_code(exc: BaseException) -> str:
+    """Map Law 2 validation failures to HTTP error codes (D-046 / D-047)."""
+    if isinstance(exc, SpecValidationError) and "budget exceeds" in str(exc):
+        return "budget_exceeded"
+    return "search_space_violation"
 
 
 def make_handler(adapter: HostAdapter) -> type[BaseHTTPRequestHandler]:
@@ -110,14 +121,17 @@ def make_handler(adapter: HostAdapter) -> type[BaseHTTPRequestHandler]:
                 except ValidationError as exc:
                     self._send(400, {"error": {"code": "invalid_spec", "message": str(exc)[:500]}})
                     return
-                ceiling = adapter.manifest().constraints.max_budget_per_experiment
-                if not ceiling.covers(spec.budget):
+                try:
+                    validate_spec_against_project(
+                        spec, adapter.search_space(), adapter.manifest()
+                    )
+                except (SpecValidationError, KeyError) as exc:
                     self._send(
                         400,
                         {
                             "error": {
-                                "code": "budget_exceeded",
-                                "message": "Law 2: spec budget exceeds manifest limits",
+                                "code": _spec_error_code(exc),
+                                "message": str(exc)[:500],
                             }
                         },
                     )

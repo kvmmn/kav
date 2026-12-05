@@ -50,6 +50,8 @@ YOUR LOOP:
   omitted budget dimension from the manifest ceiling (D-042); declared
   spec limits stay. HTTP run_experiment honors declared wall time as
   the request timeout (D-043); omitted wall time stays unbounded there.
+  POST `/experiments` also rejects specs outside the host search space
+  (D-047) before the inner adapter runs.
 - After results arrive (ingest_result by the runner), failed/timeout/rejected
   already have an `inconclusive` finding (D-040). If the host reported
   cost_actual above the spec budget (else the manifest ceiling; after
