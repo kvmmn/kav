@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-047)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-048)."""
 import time
 
 import pytest
@@ -405,3 +405,57 @@ def test_http_server_in_domain_change_still_runs():
         assert status == 200
         assert capture.posted is not None
         assert capture.posted.changes[0].value == 0.02
+
+
+def test_http_server_declared_wall_times_out():
+    import json
+
+    def hang(_params):
+        time.sleep(30)
+        return 0.5
+
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(30), space(), hang))
+    with AdapterServer(capture) as srv:
+        bounded = spec("exp-http50").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=1, max_compute_hours=1)}
+        )
+        status, body = _raw_post_spec(srv.base_url, bounded)
+        payload = json.loads(body)
+        assert status == 200
+        assert payload["status"] == "timeout"
+        assert payload["error"]["code"] == "wall_time_exceeded"
+        assert capture.posted is not None
+
+
+def test_http_server_inherited_wall_times_out():
+    import json
+
+    def hang(_params):
+        time.sleep(30)
+        return 0.5
+
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(1), space(), hang))
+    with AdapterServer(capture) as srv:
+        status, body = _raw_post_spec(srv.base_url, spec("exp-http51"))
+        payload = json.loads(body)
+        assert status == 200
+        assert payload["status"] == "timeout"
+        assert payload["error"]["code"] == "wall_time_exceeded"
+        assert capture.posted is not None
+        assert capture.posted.budget.max_wall_time_seconds == 1
+
+
+def test_http_server_declared_wall_still_completes_fast_host():
+    import json
+
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(30), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        bounded = spec("exp-http52").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=5, max_compute_hours=1)}
+        )
+        status, body = _raw_post_spec(srv.base_url, bounded)
+        payload = json.loads(body)
+        assert status == 200
+        assert payload["status"] == "completed"
+        assert capture.posted is not None
+        assert capture.posted.budget.max_wall_time_seconds == 5

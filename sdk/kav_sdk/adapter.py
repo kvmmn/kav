@@ -12,9 +12,10 @@ the host run (D-042) so the host receives a bounded spec. HTTP
 `run_experiment` inherits omitted budget from the host manifest
 (D-044) and uses the filled wall time as the socket timeout (D-043);
 the HTTP server inherits omitted budget (D-045), rejects declared
-budget over the host ceiling (D-046), and runs full search-space
-validation (D-047) before the inner adapter; dimensions omitted on
-both stay unbounded on the experiment POST.
+budget over the host ceiling (D-046), runs full search-space
+validation (D-047), and honors filled wall time as a timeout
+result (D-048) before waiting on the inner adapter; dimensions
+omitted on both stay unbounded on the experiment POST.
 """
 from __future__ import annotations
 

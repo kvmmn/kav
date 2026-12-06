@@ -6,9 +6,10 @@ host manifest (D-044) and uses the filled wall time as the HTTP timeout
 (D-043). The HTTP server applies the same inherit on POST /experiments
 (D-045) so a caller that skipped the KAV client still sends a bounded
 spec to the evaluator, rejects a declared spec budget that exceeds
-the host ceiling (D-046 / Law 2), and runs full search-space validation
-(D-047 / Law 2) before the inner adapter runs. Unknown, frozen, or
-out-of-domain changes — and project_id mismatch — return 400.
+the host ceiling (D-046 / Law 2), runs full search-space validation
+(D-047 / Law 2), and honors filled wall time as a timeout result
+(D-048 / Law 2) before the inner adapter is waited on. Unknown, frozen,
+or out-of-domain changes — and project_id mismatch — return 400.
 Dimensions omitted on both stay unbounded. Other operations keep the
 constructor timeout.
 """
@@ -18,7 +19,7 @@ import json
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from typing import Any
 from urllib.parse import urlparse
 
@@ -70,6 +71,51 @@ def _spec_error_code(exc: BaseException) -> str:
     if isinstance(exc, SpecValidationError) and "budget exceeds" in str(exc):
         return "budget_exceeded"
     return "search_space_violation"
+
+
+def _run_experiment_honoring_wall(
+    adapter: HostAdapter, spec: ExperimentSpec
+) -> ExperimentResult:
+    """Wait for the inner adapter up to filled wall time (D-048 / D-039).
+
+    Omitted wall time stays unbounded. On timeout KAV returns
+    `status=timeout` with `error.code=wall_time_exceeded` and does not
+    kill the evaluator thread (Law 1); it stops waiting (Law 2).
+    """
+    wall = spec.budget.max_wall_time_seconds
+    if wall is None:
+        return adapter.run_experiment(spec)
+    result: ExperimentResult | None = None
+    error: BaseException | None = None
+    done = Event()
+
+    def work() -> None:
+        nonlocal result, error
+        try:
+            result = adapter.run_experiment(spec)
+        except BaseException as exc:
+            error = exc
+        finally:
+            done.set()
+
+    Thread(
+        target=work, name=f"kav-http-host-{spec.experiment_id}", daemon=True
+    ).start()
+    if done.wait(timeout=wall):
+        if error is not None:
+            raise error
+        assert result is not None
+        return result
+    return ExperimentResult(
+        experiment_id=spec.experiment_id,
+        status=ResultStatus.timeout,
+        error=ErrorInfo(
+            code="wall_time_exceeded",
+            message=(
+                f"HTTP server run exceeded declared max_wall_time_seconds={wall}"
+            ),
+        ),
+    )
 
 
 def make_handler(adapter: HostAdapter) -> type[BaseHTTPRequestHandler]:
@@ -137,7 +183,7 @@ def make_handler(adapter: HostAdapter) -> type[BaseHTTPRequestHandler]:
                     )
                     return
                 filled = inherit_spec_budget(spec, adapter.manifest())
-                result = adapter.run_experiment(filled)
+                result = _run_experiment_honoring_wall(adapter, filled)
                 self._send(200, result.model_dump(mode="json"))
                 return
             if path == "/v0.1/results":
