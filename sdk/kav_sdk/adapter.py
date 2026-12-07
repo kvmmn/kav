@@ -10,7 +10,8 @@ on ingest (D-041); KAV does not rewrite the host status. Omitted spec
 budget dimensions inherit the manifest ceiling at issue and again before
 the host run (D-042) so the host receives a bounded spec. HTTP
 `run_experiment` inherits omitted budget from the host manifest
-(D-044) and uses the filled wall time as the socket timeout (D-043);
+(D-044), rejects declared budget over the host ceiling before POST
+(D-049), and uses the filled wall time as the socket timeout (D-043);
 the HTTP server inherits omitted budget (D-045), rejects declared
 budget over the host ceiling (D-046), runs full search-space
 validation (D-047), and honors filled wall time as a timeout

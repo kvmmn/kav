@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-048)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-049)."""
 import time
 
 import pytest
@@ -6,6 +6,7 @@ import pytest
 from kav_sdk import (
     Budget, Change, Constraints, Domain, EvaluatorDecl, ExperimentResult,
     ExperimentSpec, Evidence, Objective, Parameter, ProjectManifest, SearchSpace,
+    SpecValidationError,
 )
 from kav_sdk.adapter import HostAdapter, HostRunner, SimulatedHost
 from kav_sdk.http import AdapterServer, HttpHostAdapter, load_openapi
@@ -268,14 +269,41 @@ def test_http_run_omitted_wall_uses_manifest_ceiling():
 
 
 def test_http_run_declared_budget_over_ceiling_raises():
-    inner = SimulatedHost(_manifest_with_wall(1), space(), true_metric)
-    with AdapterServer(inner) as srv:
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(1), space(), true_metric))
+    with AdapterServer(capture) as srv:
         remote = HttpHostAdapter(srv.base_url, timeout=0.3)
         over = spec("exp-http26").model_copy(
             update={"budget": Budget(max_wall_time_seconds=5)}
         )
-        with pytest.raises(RuntimeError, match="Law 2"):
+        with pytest.raises(SpecValidationError, match="Law 2"):
             remote.run_experiment(over)
+        assert capture.posted is None
+
+
+def test_http_run_declared_budget_at_ceiling_posts():
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(30), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        at = spec("exp-http27").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=30, max_compute_hours=2)}
+        )
+        result = remote.run_experiment(at)
+        assert result.status.value == "completed"
+        assert capture.posted is not None
+        assert capture.posted.budget.max_wall_time_seconds == 30
+        assert capture.posted.budget.max_compute_hours == 2
+
+
+def test_http_run_declared_budget_uncapped_dimension_raises():
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        over = spec("exp-http28").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=5)}
+        )
+        with pytest.raises(SpecValidationError, match="Law 2"):
+            remote.run_experiment(over)
+        assert capture.posted is None
 
 
 def _raw_post_spec(base_url, posted):
