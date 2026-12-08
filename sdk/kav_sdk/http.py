@@ -3,16 +3,18 @@
 Stdlib only. Payload JSON Schemas in contracts/ remain canonical (ADR-003).
 `HttpHostAdapter.run_experiment` inherits omitted spec budget from the
 host manifest (D-044), rejects a declared spec budget that exceeds
-the host ceiling before POST (D-049 / Law 2), and uses the filled wall
-time as the HTTP timeout (D-043). The HTTP server applies the same
-inherit on POST /experiments (D-045) so a caller that skipped the KAV
-client still sends a bounded spec to the evaluator, rejects a declared
-spec budget that exceeds the host ceiling (D-046 / Law 2), runs full
-search-space validation (D-047 / Law 2), and honors filled wall time
-as a timeout result (D-048 / Law 2) before the inner adapter is waited
-on. Unknown, frozen, or out-of-domain changes — and project_id
-mismatch — return 400. Dimensions omitted on both stay unbounded.
-Other operations keep the constructor timeout.
+the host ceiling before POST (D-049 / Law 2), validates the spec
+against the host search space before POST (D-050 / Law 2), and uses
+the filled wall time as the HTTP timeout (D-043). The HTTP server
+applies the same inherit on POST /experiments (D-045) so a caller that
+skipped the KAV client still sends a bounded spec to the evaluator,
+rejects a declared spec budget that exceeds the host ceiling (D-046 /
+Law 2), runs full search-space validation (D-047 / Law 2), and honors
+filled wall time as a timeout result (D-048 / Law 2) before the inner
+adapter is waited on. Unknown, frozen, or out-of-domain changes — and
+project_id mismatch — raise on the client and return 400 on the
+server. Dimensions omitted on both stay unbounded. Other operations
+keep the constructor timeout.
 """
 from __future__ import annotations
 
@@ -276,23 +278,25 @@ class HttpHostAdapter:
         return SearchSpace.model_validate(self._request("GET", "/v0.1/search-space"))
 
     def run_experiment(self, spec: ExperimentSpec) -> ExperimentResult:
-        """POST the spec; reject over-ceiling, inherit omitted, honor wall.
+        """POST the spec; reject over-ceiling, validate space, inherit, honor wall.
 
-        GET the host manifest. A declared budget dimension over that
-        ceiling raises `SpecValidationError` and does not POST (D-049 /
-        D-046 / Law 2). Omitted dimensions still inherit onto the posted
-        spec (D-044 / D-042). Filled `max_wall_time_seconds` is the
-        socket timeout (D-043). Dimensions omitted on both stay unbounded
-        — the constructor timeout does not apply to this call. Manifest /
-        search-space / report keep that constructor timeout. On socket
-        timeout KAV returns `status=timeout` and does not kill the host
-        evaluator (Law 1); it stops waiting (Law 2).
+        GET the host manifest and search space. `validate_spec_against_project`
+        raises `SpecValidationError` for unknown, frozen, out-of-domain, or
+        duplicate changes, `project_id` mismatch, and declared budget over
+        the host ceiling (D-050 / D-049 / D-047 / D-046 / Law 2). The
+        experiment POST is not sent. Omitted dimensions still inherit onto
+        the posted spec (D-044 / D-042). Filled `max_wall_time_seconds` is
+        the socket timeout (D-043). Dimensions omitted on both stay
+        unbounded — the constructor timeout does not apply to this call.
+        Manifest / search-space / report keep that constructor timeout. On
+        socket timeout KAV returns `status=timeout` and does not kill the
+        host evaluator (Law 1); it stops waiting (Law 2).
         """
         manifest = self.manifest()
-        if not manifest.constraints.max_budget_per_experiment.covers(spec.budget):
-            raise SpecValidationError(
-                "Law 2: spec budget exceeds manifest limits"
-            )
+        try:
+            validate_spec_against_project(spec, self.search_space(), manifest)
+        except KeyError as exc:
+            raise SpecValidationError(str(exc)) from exc
         posted = inherit_spec_budget(spec, manifest)
         wall = posted.budget.max_wall_time_seconds
         try:

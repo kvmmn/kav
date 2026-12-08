@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-049)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-050)."""
 import time
 
 import pytest
@@ -304,6 +304,54 @@ def test_http_run_declared_budget_uncapped_dimension_raises():
         with pytest.raises(SpecValidationError, match="Law 2"):
             remote.run_experiment(over)
         assert capture.posted is None
+
+
+def test_http_run_rejects_unknown_parameter():
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        bad = spec("exp-http60").model_copy(
+            update={"changes": [Change(parameter="dropout", value=0.1)]}
+        )
+        with pytest.raises(SpecValidationError, match="unknown parameter"):
+            remote.run_experiment(bad)
+        assert capture.posted is None
+
+
+def test_http_run_rejects_frozen_parameter():
+    frozen = SearchSpace(
+        project_id="numerai-demo",
+        parameters=[Parameter(
+            name="lr", type="number", mutable=False,
+            domain=Domain(kind="range", min=0.001, max=0.1),
+        )],
+        defaults={"lr": 0.01},
+    )
+    capture = _CaptureHost(SimulatedHost(manifest(), frozen, true_metric))
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        with pytest.raises(SpecValidationError, match="frozen"):
+            remote.run_experiment(spec("exp-http61"))
+        assert capture.posted is None
+
+
+def test_http_run_rejects_out_of_domain_change():
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        with pytest.raises(SpecValidationError, match="outside domain"):
+            remote.run_experiment(spec("exp-http62", lr=0.5))
+        assert capture.posted is None
+
+
+def test_http_run_in_domain_change_still_posts():
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        result = remote.run_experiment(spec("exp-http63", lr=0.02))
+        assert result.status.value == "completed"
+        assert capture.posted is not None
+        assert capture.posted.changes[0].value == 0.02
 
 
 def _raw_post_spec(base_url, posted):

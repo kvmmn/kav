@@ -35,15 +35,16 @@ rich-digest off-desk row cap; omitted keeps the local value (default 30).
   spec limits stay. Specs that exceed still fail validation.   The HTTP
   client inherits omitted spec budget from the host manifest before
   POST (D-044), rejects a declared spec budget that exceeds the host
-  ceiling before that POST (D-049), and honors the filled wall time as
-  the experiment POST timeout (D-043); the HTTP server applies the
-  same inherit on POST `/experiments` (D-045) so a non-KAV caller
-  still delivers a bounded spec, rejects a declared spec budget that
-  exceeds the host ceiling (D-046), validates the spec against the
-  host search space (D-047), and honors filled wall time as a timeout
-  result (D-048); dimensions omitted on both stay unbounded on that
-  call (constructor timeout still applies to manifest / search-space /
-  report).
+  ceiling before that POST (D-049), validates the spec against the
+  host search space before that POST (D-050), and honors the filled
+  wall time as the experiment POST timeout (D-043); the HTTP server
+  applies the same inherit on POST `/experiments` (D-045) so a
+  non-KAV caller still delivers a bounded spec, rejects a declared
+  spec budget that exceeds the host ceiling (D-046), validates the
+  spec against the host search space (D-047), and honors filled wall
+  time as a timeout result (D-048); dimensions omitted on both stay
+  unbounded on that call (constructor timeout still applies to
+  manifest / search-space / report).
 - Promotion policy is a **pluggable component** with two V1 modes:
   - `manual` (default): every promotion requires human approval.
   - `auto_guarded`: auto-promote only when improvement exceeds threshold on N
