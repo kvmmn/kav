@@ -1,0 +1,537 @@
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-050)."""
+import time
+
+import pytest
+
+from kav_sdk import (
+    Budget, Change, Constraints, Domain, EvaluatorDecl, ExperimentResult,
+    ExperimentSpec, Evidence, Objective, Parameter, ProjectManifest, SearchSpace,
+    SpecValidationError,
+)
+from kav_sdk.adapter import HostAdapter, HostRunner, SimulatedHost
+from kav_sdk.http import AdapterServer, HttpHostAdapter, load_openapi
+from kav_sdk.memory import ProjectMemory
+from kav_sdk.tools import make_kav_tools
+
+
+@pytest.fixture()
+def mem(tmp_path):
+    m = ProjectMemory(tmp_path, "numerai-demo")
+    yield m
+    m.close()
+
+
+def manifest():
+    return ProjectManifest(
+        project_id="numerai-demo", name="Demo",
+        objective=Objective(metric="correlation", direction="maximize", baseline=0.021),
+        constraints=Constraints(max_budget_per_experiment={"max_compute_hours": 2}),
+        evaluator=EvaluatorDecl(owned_by="host"),
+    )
+
+
+def space():
+    return SearchSpace(
+        project_id="numerai-demo",
+        parameters=[Parameter(name="lr", type="number",
+                              domain=Domain(kind="range", min=0.001, max=0.1))],
+        defaults={"lr": 0.01},
+    )
+
+
+def spec(eid="exp-http01", lr=0.02):
+    return ExperimentSpec(
+        experiment_id=eid, project_id="numerai-demo", hypothesis_id="hyp-http01",
+        changes=[Change(parameter="lr", value=lr)],
+        reproducibility={"seed": 42},
+    )
+
+
+def true_metric(params):
+    lr = params["lr"]
+    return 0.021 + 0.9 * lr - 15.0 * (lr - 0.03) ** 2
+
+
+def test_openapi_names_the_four_operations():
+    doc = load_openapi()
+    assert doc["openapi"].startswith("3.0")
+    assert doc["info"]["version"] == "0.1"
+    paths = doc["paths"]
+    assert "get" in paths["/v0.1/manifest"]
+    assert "get" in paths["/v0.1/search-space"]
+    assert "post" in paths["/v0.1/experiments"]
+    assert "post" in paths["/v0.1/results"]
+    exp_ref = paths["/v0.1/experiments"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+    assert exp_ref.endswith("experiment-spec.schema.json")
+
+
+def test_http_host_satisfies_protocol():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        assert isinstance(remote, HostAdapter)
+        assert remote.manifest().name == "Demo"
+        assert remote.search_space().defaults == {"lr": 0.01}
+
+
+def test_http_run_and_report_roundtrip():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        result = remote.run_experiment(spec())
+        assert result.status.value == "completed"
+        assert result.evidence.metric_value == pytest.approx(true_metric({"lr": 0.02}))
+        echoed = remote.report_result(result)
+        assert echoed.experiment_id == result.experiment_id
+
+
+def test_http_openapi_endpoint_served():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        from http.client import HTTPConnection
+        from urllib.parse import urlparse
+        parsed = urlparse(srv.base_url)
+        conn = HTTPConnection(parsed.hostname, parsed.port, timeout=5)
+        conn.request("GET", "/v0.1/openapi.json")
+        resp = conn.getresponse()
+        assert resp.status == 200
+        body = resp.read().decode("utf-8")
+        conn.close()
+        assert "/v0.1/experiments" in body
+
+
+def test_http_invalid_spec_is_400():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        from http.client import HTTPConnection
+        from urllib.parse import urlparse
+        parsed = urlparse(srv.base_url)
+        conn = HTTPConnection(parsed.hostname, parsed.port, timeout=5)
+        conn.request(
+            "POST", "/v0.1/experiments",
+            body=b'{"not": "a spec"}',
+            headers={"Content-Type": "application/json"},
+        )
+        resp = conn.getresponse()
+        assert resp.status == 400
+        body = resp.read().decode("utf-8")
+        conn.close()
+        assert "invalid_spec" in body
+
+
+def test_host_runner_drains_over_http(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        runner = HostRunner(mem, HttpHostAdapter(srv.base_url))
+        runner.attach()
+        tools = {t.__name__: t for t in make_kav_tools(mem)}
+        assert tools["issue_spec"](spec("exp-http10", lr=0.02).model_dump_json()).startswith("ISSUED")
+        assert runner.drain_pending() == 1
+        row = mem.get_experiment("exp-http10")
+        assert row["status"] == "completed"
+        assert row["metric_value"] == pytest.approx(true_metric({"lr": 0.02}))
+        assert mem.pending_specs() == []
+
+
+def test_http_failed_run_is_ingested(mem):
+    def boom(_params):
+        raise RuntimeError("evaluator crashed")
+
+    inner = SimulatedHost(manifest(), space(), boom)
+    with AdapterServer(inner) as srv:
+        runner = HostRunner(mem, HttpHostAdapter(srv.base_url))
+        runner.attach()
+        tools = {t.__name__: t for t in make_kav_tools(mem)}
+        tools["issue_spec"](spec().model_dump_json())
+        assert runner.drain_pending() == 1
+        row = mem.get_experiment("exp-http01")
+        assert row["status"] == "failed"
+        assert mem.pending_specs() == []
+
+
+def test_http_run_omitted_wall_ignores_constructor_timeout():
+    def slow(_params):
+        time.sleep(0.8)
+        return true_metric({"lr": 0.02})
+
+    inner = SimulatedHost(manifest(), space(), slow)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url, timeout=0.3)
+        result = remote.run_experiment(spec("exp-http20"))
+        assert result.status.value == "completed"
+        assert result.evidence.metric_value == pytest.approx(true_metric({"lr": 0.02}))
+
+
+def test_http_run_declared_wall_times_out():
+    def hang(_params):
+        time.sleep(30)
+        return 0.5
+
+    inner = SimulatedHost(_manifest_with_wall(30), space(), hang)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        bounded = spec("exp-http21").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=1)}
+        )
+        result = remote.run_experiment(bounded)
+        assert result.status.value == "timeout"
+        assert result.error is not None
+        assert result.error.code == "wall_time_exceeded"
+
+
+def test_http_run_declared_wall_still_completes_fast_host():
+    inner = SimulatedHost(_manifest_with_wall(30), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url, timeout=0.3)
+        bounded = spec("exp-http22").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=5)}
+        )
+        result = remote.run_experiment(bounded)
+        assert result.status.value == "completed"
+
+
+def test_host_runner_http_omitted_wall_ignores_constructor_timeout(mem):
+    def slow(_params):
+        time.sleep(0.8)
+        return true_metric({"lr": 0.02})
+
+    inner = SimulatedHost(manifest(), space(), slow)
+    with AdapterServer(inner) as srv:
+        runner = HostRunner(mem, HttpHostAdapter(srv.base_url, timeout=0.3))
+        runner.attach()
+        tools = {t.__name__: t for t in make_kav_tools(mem)}
+        assert tools["issue_spec"](spec("exp-http23").model_dump_json()).startswith("ISSUED")
+        assert runner.drain_pending() == 1
+        row = mem.get_experiment("exp-http23")
+        assert row["status"] == "completed"
+        runner.close()
+
+
+def _manifest_with_wall(seconds=1):
+    return ProjectManifest(
+        project_id="numerai-demo", name="Demo",
+        objective=Objective(metric="correlation", direction="maximize", baseline=0.021),
+        constraints=Constraints(
+            max_budget_per_experiment={
+                "max_compute_hours": 2,
+                "max_wall_time_seconds": seconds,
+            }
+        ),
+        evaluator=EvaluatorDecl(owned_by="host"),
+    )
+
+
+class _CaptureHost:
+    """Wrap a HostAdapter and remember the spec the HTTP server received."""
+
+    def __init__(self, inner):
+        self.inner = inner
+        self.posted = None
+
+    def manifest(self):
+        return self.inner.manifest()
+
+    def search_space(self):
+        return self.inner.search_space()
+
+    def run_experiment(self, spec):
+        self.posted = spec
+        return self.inner.run_experiment(spec)
+
+    def report_result(self, result):
+        return self.inner.report_result(result)
+
+
+def test_http_run_posts_inherited_budget():
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(30), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        result = remote.run_experiment(spec("exp-http24"))
+        assert result.status.value == "completed"
+        assert capture.posted is not None
+        assert capture.posted.budget.max_wall_time_seconds == 30
+        assert capture.posted.budget.max_compute_hours == 2
+        assert spec("exp-http24").budget.max_wall_time_seconds is None
+
+
+def test_http_run_omitted_wall_uses_manifest_ceiling():
+    def hang(_params):
+        time.sleep(30)
+        return 0.5
+
+    inner = SimulatedHost(_manifest_with_wall(1), space(), hang)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        result = remote.run_experiment(spec("exp-http25"))
+        assert result.status.value == "timeout"
+        assert result.error is not None
+        assert result.error.code == "wall_time_exceeded"
+
+
+def test_http_run_declared_budget_over_ceiling_raises():
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(1), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url, timeout=0.3)
+        over = spec("exp-http26").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=5)}
+        )
+        with pytest.raises(SpecValidationError, match="Law 2"):
+            remote.run_experiment(over)
+        assert capture.posted is None
+
+
+def test_http_run_declared_budget_at_ceiling_posts():
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(30), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        at = spec("exp-http27").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=30, max_compute_hours=2)}
+        )
+        result = remote.run_experiment(at)
+        assert result.status.value == "completed"
+        assert capture.posted is not None
+        assert capture.posted.budget.max_wall_time_seconds == 30
+        assert capture.posted.budget.max_compute_hours == 2
+
+
+def test_http_run_declared_budget_uncapped_dimension_raises():
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        over = spec("exp-http28").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=5)}
+        )
+        with pytest.raises(SpecValidationError, match="Law 2"):
+            remote.run_experiment(over)
+        assert capture.posted is None
+
+
+def test_http_run_rejects_unknown_parameter():
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        bad = spec("exp-http60").model_copy(
+            update={"changes": [Change(parameter="dropout", value=0.1)]}
+        )
+        with pytest.raises(SpecValidationError, match="unknown parameter"):
+            remote.run_experiment(bad)
+        assert capture.posted is None
+
+
+def test_http_run_rejects_frozen_parameter():
+    frozen = SearchSpace(
+        project_id="numerai-demo",
+        parameters=[Parameter(
+            name="lr", type="number", mutable=False,
+            domain=Domain(kind="range", min=0.001, max=0.1),
+        )],
+        defaults={"lr": 0.01},
+    )
+    capture = _CaptureHost(SimulatedHost(manifest(), frozen, true_metric))
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        with pytest.raises(SpecValidationError, match="frozen"):
+            remote.run_experiment(spec("exp-http61"))
+        assert capture.posted is None
+
+
+def test_http_run_rejects_out_of_domain_change():
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        with pytest.raises(SpecValidationError, match="outside domain"):
+            remote.run_experiment(spec("exp-http62", lr=0.5))
+        assert capture.posted is None
+
+
+def test_http_run_in_domain_change_still_posts():
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        result = remote.run_experiment(spec("exp-http63", lr=0.02))
+        assert result.status.value == "completed"
+        assert capture.posted is not None
+        assert capture.posted.changes[0].value == 0.02
+
+
+def _raw_post_spec(base_url, posted):
+    from http.client import HTTPConnection
+    from urllib.parse import urlparse
+
+    parsed = urlparse(base_url)
+    conn = HTTPConnection(parsed.hostname, parsed.port, timeout=5)
+    conn.request(
+        "POST",
+        "/v0.1/experiments",
+        body=posted.model_dump_json(),
+        headers={"Content-Type": "application/json"},
+    )
+    resp = conn.getresponse()
+    status = resp.status
+    body = resp.read().decode("utf-8")
+    conn.close()
+    return status, body
+
+
+def test_http_server_posts_inherited_budget():
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(30), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        status, _body = _raw_post_spec(srv.base_url, spec("exp-http30"))
+        assert status == 200
+        assert capture.posted is not None
+        assert capture.posted.budget.max_wall_time_seconds == 30
+        assert capture.posted.budget.max_compute_hours == 2
+        assert spec("exp-http30").budget.max_wall_time_seconds is None
+
+
+def test_http_server_declared_budget_stays():
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(30), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        bounded = spec("exp-http31").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=5, max_compute_hours=1)}
+        )
+        status, _body = _raw_post_spec(srv.base_url, bounded)
+        assert status == 200
+        assert capture.posted is not None
+        assert capture.posted.budget.max_wall_time_seconds == 5
+        assert capture.posted.budget.max_compute_hours == 1
+
+
+def test_http_server_both_omitted_stay_unbounded():
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        status, _body = _raw_post_spec(srv.base_url, spec("exp-http32"))
+        assert status == 200
+        assert capture.posted is not None
+        assert capture.posted.budget.max_wall_time_seconds is None
+        assert capture.posted.budget.max_compute_hours == 2
+
+
+def test_http_server_rejects_declared_budget_over_ceiling():
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(30), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        over = spec("exp-http33").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=60, max_compute_hours=9)}
+        )
+        status, body = _raw_post_spec(srv.base_url, over)
+        assert status == 400
+        assert "budget_exceeded" in body
+        assert "Law 2" in body
+        assert capture.posted is None
+
+
+def test_http_server_declared_budget_at_ceiling_runs():
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(30), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        at = spec("exp-http34").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=30, max_compute_hours=2)}
+        )
+        status, _body = _raw_post_spec(srv.base_url, at)
+        assert status == 200
+        assert capture.posted is not None
+        assert capture.posted.budget.max_wall_time_seconds == 30
+        assert capture.posted.budget.max_compute_hours == 2
+
+
+def test_http_server_rejects_unknown_parameter():
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        bad = spec("exp-http40").model_copy(
+            update={"changes": [Change(parameter="dropout", value=0.1)]}
+        )
+        status, body = _raw_post_spec(srv.base_url, bad)
+        assert status == 400
+        assert "search_space_violation" in body
+        assert "unknown parameter" in body
+        assert capture.posted is None
+
+
+def test_http_server_rejects_frozen_parameter():
+    frozen = SearchSpace(
+        project_id="numerai-demo",
+        parameters=[Parameter(
+            name="lr", type="number", mutable=False,
+            domain=Domain(kind="range", min=0.001, max=0.1),
+        )],
+        defaults={"lr": 0.01},
+    )
+    capture = _CaptureHost(SimulatedHost(manifest(), frozen, true_metric))
+    with AdapterServer(capture) as srv:
+        status, body = _raw_post_spec(srv.base_url, spec("exp-http41"))
+        assert status == 400
+        assert "search_space_violation" in body
+        assert "frozen" in body
+        assert capture.posted is None
+
+
+def test_http_server_rejects_out_of_domain_change():
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        status, body = _raw_post_spec(srv.base_url, spec("exp-http42", lr=0.5))
+        assert status == 400
+        assert "search_space_violation" in body
+        assert "outside domain" in body
+        assert capture.posted is None
+
+
+def test_http_server_in_domain_change_still_runs():
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        status, _body = _raw_post_spec(srv.base_url, spec("exp-http43", lr=0.02))
+        assert status == 200
+        assert capture.posted is not None
+        assert capture.posted.changes[0].value == 0.02
+
+
+def test_http_server_declared_wall_times_out():
+    import json
+
+    def hang(_params):
+        time.sleep(30)
+        return 0.5
+
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(30), space(), hang))
+    with AdapterServer(capture) as srv:
+        bounded = spec("exp-http50").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=1, max_compute_hours=1)}
+        )
+        status, body = _raw_post_spec(srv.base_url, bounded)
+        payload = json.loads(body)
+        assert status == 200
+        assert payload["status"] == "timeout"
+        assert payload["error"]["code"] == "wall_time_exceeded"
+        assert capture.posted is not None
+
+
+def test_http_server_inherited_wall_times_out():
+    import json
+
+    def hang(_params):
+        time.sleep(30)
+        return 0.5
+
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(1), space(), hang))
+    with AdapterServer(capture) as srv:
+        status, body = _raw_post_spec(srv.base_url, spec("exp-http51"))
+        payload = json.loads(body)
+        assert status == 200
+        assert payload["status"] == "timeout"
+        assert payload["error"]["code"] == "wall_time_exceeded"
+        assert capture.posted is not None
+        assert capture.posted.budget.max_wall_time_seconds == 1
+
+
+def test_http_server_declared_wall_still_completes_fast_host():
+    import json
+
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(30), space(), true_metric))
+    with AdapterServer(capture) as srv:
+        bounded = spec("exp-http52").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=5, max_compute_hours=1)}
+        )
+        status, body = _raw_post_spec(srv.base_url, bounded)
+        payload = json.loads(body)
+        assert status == 200
+        assert payload["status"] == "completed"
+        assert capture.posted is not None
+        assert capture.posted.budget.max_wall_time_seconds == 5
