@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-050)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-051)."""
 import time
 
 import pytest
@@ -352,6 +352,56 @@ def test_http_run_in_domain_change_still_posts():
         assert result.status.value == "completed"
         assert capture.posted is not None
         assert capture.posted.changes[0].value == 0.02
+
+
+def test_http_run_maps_stale_search_space_400_to_spec_error(monkeypatch):
+    capture = _CaptureHost(SimulatedHost(manifest(), space(), true_metric))
+    stale = SearchSpace(
+        project_id="numerai-demo",
+        parameters=[
+            Parameter(
+                name="lr", type="number",
+                domain=Domain(kind="range", min=0.001, max=0.1),
+            ),
+            Parameter(
+                name="dropout", type="number",
+                domain=Domain(kind="range", min=0.0, max=0.9),
+            ),
+        ],
+        defaults={"lr": 0.01, "dropout": 0.1},
+    )
+    monkeypatch.setattr(HttpHostAdapter, "search_space", lambda self: stale)
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        bad = spec("exp-http70").model_copy(
+            update={"changes": [Change(parameter="dropout", value=0.1)]}
+        )
+        with pytest.raises(SpecValidationError, match="unknown parameter"):
+            remote.run_experiment(bad)
+        assert capture.posted is None
+
+
+def test_http_run_maps_stale_ceiling_400_to_spec_error(monkeypatch):
+    capture = _CaptureHost(SimulatedHost(_manifest_with_wall(1), space(), true_metric))
+    monkeypatch.setattr(
+        HttpHostAdapter, "manifest", lambda self: _manifest_with_wall(30)
+    )
+    with AdapterServer(capture) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        over = spec("exp-http71").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=5)}
+        )
+        with pytest.raises(SpecValidationError, match="Law 2"):
+            remote.run_experiment(over)
+        assert capture.posted is None
+
+
+def test_http_client_other_4xx_stays_runtime_error():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        with pytest.raises(RuntimeError, match="HTTP 404"):
+            remote._request("GET", "/v0.1/nope")
 
 
 def _raw_post_spec(base_url, posted):

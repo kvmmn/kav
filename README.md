@@ -38,7 +38,10 @@ caller still delivers a bounded spec, **rejects** a declared spec
 budget that exceeds the host ceiling, and **rejects** unknown, frozen,
 or out-of-domain changes against the host search space; the HTTP
 client **rejects** a declared spec budget over that ceiling before
-POST (dimensions omitted on both stay unbounded on that call).
+POST, **validates** the spec against the host search space before
+POST, and **maps** a server 400 `search_space_violation` /
+`budget_exceeded` to `SpecValidationError` (dimensions omitted on
+both stay unbounded on that call).
 Contracts, SDK, memory, and the deterministic research cycle are implemented;
 live LLM-driven cycles remain experimental.
 
@@ -74,7 +77,7 @@ Hypothesis → Bounded Experiment → Trusted Evidence → Memory → Better Hyp
 | Execute | Host (adapter) | Runs experiment; KAV never touches the evaluator |
 | Ingest | Host → KAV | `ExperimentResult` — measurement as reported, failures included |
 | Distill | KAV | `ResearchFinding` — durable knowledge with lineage |
-| Promote | Policy (V1) | Host manifest `policy.promotion`: `manual` (default, human `promote` tool) or `auto_guarded` (D-028 / D-032); optional `min_delta` / `confirmations` (D-033); optional desk tunables (D-036); optional `digest_cap` (D-038); optional `max_inflight` (D-035); optional `circuit_breaker` (D-037); declared wall time as `timeout` (D-039); finding-always on non-completed ingest (D-040); reported `cost_actual` overspend finding (D-041); omitted spec budget inherits the manifest ceiling (D-042); HTTP experiment POST honors declared wall time (D-043), inherits omitted budget from the host manifest (D-044), rejects declared budget over the host ceiling before POST (D-049), and validates the spec against the host search space before POST (D-050); HTTP server inherits omitted budget before the inner adapter (D-045), rejects declared budget over the host ceiling (D-046), validates the spec against the host search space (D-047), and honors filled wall time as a timeout result (D-048) |
+| Promote | Policy (V1) | Host manifest `policy.promotion`: `manual` (default, human `promote` tool) or `auto_guarded` (D-028 / D-032); optional `min_delta` / `confirmations` (D-033); optional desk tunables (D-036); optional `digest_cap` (D-038); optional `max_inflight` (D-035); optional `circuit_breaker` (D-037); declared wall time as `timeout` (D-039); finding-always on non-completed ingest (D-040); reported `cost_actual` overspend finding (D-041); omitted spec budget inherits the manifest ceiling (D-042); HTTP experiment POST honors declared wall time (D-043), inherits omitted budget from the host manifest (D-044), rejects declared budget over the host ceiling before POST (D-049), validates the spec against the host search space before POST (D-050), and maps a server 400 Law 2 error to `SpecValidationError` (D-051); HTTP server inherits omitted budget before the inner adapter (D-045), rejects declared budget over the host ceiling (D-046), validates the spec against the host search space (D-047), and honors filled wall time as a timeout result (D-048) |
 
 See [docs/architecture.md](docs/architecture.md) for control-plane vs.
 execution-plane separation and adapter operations.

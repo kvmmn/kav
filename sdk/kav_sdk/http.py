@@ -4,17 +4,19 @@ Stdlib only. Payload JSON Schemas in contracts/ remain canonical (ADR-003).
 `HttpHostAdapter.run_experiment` inherits omitted spec budget from the
 host manifest (D-044), rejects a declared spec budget that exceeds
 the host ceiling before POST (D-049 / Law 2), validates the spec
-against the host search space before POST (D-050 / Law 2), and uses
-the filled wall time as the HTTP timeout (D-043). The HTTP server
-applies the same inherit on POST /experiments (D-045) so a caller that
-skipped the KAV client still sends a bounded spec to the evaluator,
-rejects a declared spec budget that exceeds the host ceiling (D-046 /
-Law 2), runs full search-space validation (D-047 / Law 2), and honors
-filled wall time as a timeout result (D-048 / Law 2) before the inner
-adapter is waited on. Unknown, frozen, or out-of-domain changes — and
+against the host search space before POST (D-050 / Law 2), maps a
+server 400 `search_space_violation` / `budget_exceeded` to
+`SpecValidationError` (D-051 / Law 2), and uses the filled wall time
+as the HTTP timeout (D-043). The HTTP server applies the same inherit
+on POST /experiments (D-045) so a caller that skipped the KAV client
+still sends a bounded spec to the evaluator, rejects a declared spec
+budget that exceeds the host ceiling (D-046 / Law 2), runs full
+search-space validation (D-047 / Law 2), and honors filled wall time
+as a timeout result (D-048 / Law 2) before the inner adapter is
+waited on. Unknown, frozen, or out-of-domain changes — and
 project_id mismatch — raise on the client and return 400 on the
-server. Dimensions omitted on both stay unbounded. Other operations
-keep the constructor timeout.
+server. Other 4xx stay `RuntimeError`. Dimensions omitted on both
+stay unbounded. Other operations keep the constructor timeout.
 """
 from __future__ import annotations
 
@@ -266,6 +268,12 @@ class HttpHostAdapter:
             if resp.status >= 400:
                 err = data.get("error") if isinstance(data, dict) else None
                 msg = err.get("message") if isinstance(err, dict) else raw[:500]
+                code = err.get("code") if isinstance(err, dict) else None
+                if resp.status == 400 and code in (
+                    "search_space_violation",
+                    "budget_exceeded",
+                ):
+                    raise SpecValidationError(msg or code)
                 raise RuntimeError(f"HTTP {resp.status}: {msg}")
             return data
         finally:
@@ -284,7 +292,11 @@ class HttpHostAdapter:
         raises `SpecValidationError` for unknown, frozen, out-of-domain, or
         duplicate changes, `project_id` mismatch, and declared budget over
         the host ceiling (D-050 / D-049 / D-047 / D-046 / Law 2). The
-        experiment POST is not sent. Omitted dimensions still inherit onto
+        experiment POST is not sent. If the POST still returns 400
+        `search_space_violation` or `budget_exceeded` (stale client
+        snapshot, or a caller that skipped the local gate), raise
+        `SpecValidationError` rather than `RuntimeError` (D-051). Other
+        4xx stay `RuntimeError`. Omitted dimensions still inherit onto
         the posted spec (D-044 / D-042). Filled `max_wall_time_seconds` is
         the socket timeout (D-043). Dimensions omitted on both stay
         unbounded — the constructor timeout does not apply to this call.
