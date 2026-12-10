@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-051)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-052)."""
 import time
 
 import pytest
@@ -585,3 +585,94 @@ def test_http_server_declared_wall_still_completes_fast_host():
         assert payload["status"] == "completed"
         assert capture.posted is not None
         assert capture.posted.budget.max_wall_time_seconds == 5
+
+
+class _RaisingHost:
+    """HostAdapter whose run_experiment raises after recording the spec."""
+
+    def __init__(self, inner, exc=None):
+        self.inner = inner
+        self.posted = None
+        self.exc = exc if exc is not None else RuntimeError("evaluator exploded")
+
+    def manifest(self):
+        return self.inner.manifest()
+
+    def search_space(self):
+        return self.inner.search_space()
+
+    def run_experiment(self, spec):
+        self.posted = spec
+        raise self.exc
+
+    def report_result(self, result):
+        return self.inner.report_result(result)
+
+
+def test_http_server_inner_exception_is_failed_result():
+    import json
+
+    raising = _RaisingHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(raising) as srv:
+        status, body = _raw_post_spec(srv.base_url, spec("exp-http80"))
+        payload = json.loads(body)
+        assert status == 200
+        assert payload["status"] == "failed"
+        assert payload["error"]["code"] == "host_error"
+        assert "exploded" in payload["error"]["message"]
+        assert raising.posted is not None
+
+
+def test_http_server_inner_exception_with_wall_is_failed_not_timeout():
+    import json
+
+    raising = _RaisingHost(
+        SimulatedHost(_manifest_with_wall(30), space(), true_metric)
+    )
+    with AdapterServer(raising) as srv:
+        bounded = spec("exp-http81").model_copy(
+            update={"budget": Budget(max_wall_time_seconds=5, max_compute_hours=1)}
+        )
+        status, body = _raw_post_spec(srv.base_url, bounded)
+        payload = json.loads(body)
+        assert status == 200
+        assert payload["status"] == "failed"
+        assert payload["error"]["code"] == "host_error"
+        assert raising.posted is not None
+
+
+def test_http_client_inner_exception_is_failed_result():
+    raising = _RaisingHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(raising) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        result = remote.run_experiment(spec("exp-http82"))
+        assert result.status.value == "failed"
+        assert result.error is not None
+        assert result.error.code == "host_error"
+        assert raising.posted is not None
+
+
+def test_host_runner_http_inner_exception_is_ingested(mem):
+    raising = _RaisingHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(raising) as srv:
+        runner = HostRunner(mem, HttpHostAdapter(srv.base_url))
+        runner.attach()
+        tools = {t.__name__: t for t in make_kav_tools(mem)}
+        tools["issue_spec"](spec("exp-http83").model_dump_json())
+        assert runner.drain_pending() == 1
+        row = mem.get_experiment("exp-http83")
+        assert row["status"] == "failed"
+        assert mem.pending_specs() == []
+        runner.close()
+
+
+def test_http_server_inner_spec_error_still_400():
+    raising = _RaisingHost(
+        SimulatedHost(manifest(), space(), true_metric),
+        exc=SpecValidationError("Law 2: budget exceeds host ceiling"),
+    )
+    with AdapterServer(raising) as srv:
+        status, body = _raw_post_spec(srv.base_url, spec("exp-http84"))
+        assert status == 400
+        assert "budget_exceeded" in body
+        assert raising.posted is not None

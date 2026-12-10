@@ -11,12 +11,13 @@ as the HTTP timeout (D-043). The HTTP server applies the same inherit
 on POST /experiments (D-045) so a caller that skipped the KAV client
 still sends a bounded spec to the evaluator, rejects a declared spec
 budget that exceeds the host ceiling (D-046 / Law 2), runs full
-search-space validation (D-047 / Law 2), and honors filled wall time
-as a timeout result (D-048 / Law 2) before the inner adapter is
-waited on. Unknown, frozen, or out-of-domain changes — and
-project_id mismatch — raise on the client and return 400 on the
-server. Other 4xx stay `RuntimeError`. Dimensions omitted on both
-stay unbounded. Other operations keep the constructor timeout.
+search-space validation (D-047 / Law 2), honors filled wall time
+as a timeout result (D-048 / Law 2), and maps an inner adapter
+exception to a first-class `failed` result (D-052 / D-013) before
+the inner adapter is waited on. Unknown, frozen, or out-of-domain
+changes — and project_id mismatch — raise on the client and return
+400 on the server. Other 4xx stay `RuntimeError`. Dimensions omitted
+on both stay unbounded. Other operations keep the constructor timeout.
 """
 from __future__ import annotations
 
@@ -78,6 +79,32 @@ def _spec_error_code(exc: BaseException) -> str:
     return "search_space_violation"
 
 
+def _failed_host_result(spec: ExperimentSpec, exc: BaseException) -> ExperimentResult:
+    """Map an inner adapter exception to a first-class failed result (D-052)."""
+    return ExperimentResult(
+        experiment_id=spec.experiment_id,
+        status=ResultStatus.failed,
+        error=ErrorInfo(code="host_error", message=str(exc)[:500]),
+    )
+
+
+def _invoke_inner_adapter(
+    adapter: HostAdapter, spec: ExperimentSpec
+) -> ExperimentResult:
+    """Run the inner adapter; Law 2 raises, other exceptions become failed.
+
+    `SpecValidationError` still propagates so POST `/experiments` can
+    return 400 (D-047). Any other `Exception` is a host failure, not an
+    HTTP 500 — D-013 failures are first-class `ExperimentResult`s (D-052).
+    """
+    try:
+        return adapter.run_experiment(spec)
+    except SpecValidationError:
+        raise
+    except Exception as exc:
+        return _failed_host_result(spec, exc)
+
+
 def _run_experiment_honoring_wall(
     adapter: HostAdapter, spec: ExperimentSpec
 ) -> ExperimentResult:
@@ -85,11 +112,13 @@ def _run_experiment_honoring_wall(
 
     Omitted wall time stays unbounded. On timeout KAV returns
     `status=timeout` with `error.code=wall_time_exceeded` and does not
-    kill the evaluator thread (Law 1); it stops waiting (Law 2).
+    kill the evaluator thread (Law 1); it stops waiting (Law 2). Inner
+    adapter exceptions become `status=failed` (D-052) except Law 2
+    `SpecValidationError`, which still raises.
     """
     wall = spec.budget.max_wall_time_seconds
     if wall is None:
-        return adapter.run_experiment(spec)
+        return _invoke_inner_adapter(adapter, spec)
     result: ExperimentResult | None = None
     error: BaseException | None = None
     done = Event()
@@ -97,7 +126,7 @@ def _run_experiment_honoring_wall(
     def work() -> None:
         nonlocal result, error
         try:
-            result = adapter.run_experiment(spec)
+            result = _invoke_inner_adapter(adapter, spec)
         except BaseException as exc:
             error = exc
         finally:
@@ -188,7 +217,19 @@ def make_handler(adapter: HostAdapter) -> type[BaseHTTPRequestHandler]:
                     )
                     return
                 filled = inherit_spec_budget(spec, adapter.manifest())
-                result = _run_experiment_honoring_wall(adapter, filled)
+                try:
+                    result = _run_experiment_honoring_wall(adapter, filled)
+                except SpecValidationError as exc:
+                    self._send(
+                        400,
+                        {
+                            "error": {
+                                "code": _spec_error_code(exc),
+                                "message": str(exc)[:500],
+                            }
+                        },
+                    )
+                    return
                 self._send(200, result.model_dump(mode="json"))
                 return
             if path == "/v0.1/results":

@@ -16,8 +16,9 @@ the host run (D-042) so the host receives a bounded spec. HTTP
 (D-051), and uses the filled wall time as the socket timeout (D-043);
 the HTTP server inherits omitted budget (D-045), rejects declared
 budget over the host ceiling (D-046), runs full search-space
-validation (D-047), and honors filled wall time as a timeout
-result (D-048) before waiting on the inner adapter; dimensions
+validation (D-047), honors filled wall time as a timeout
+result (D-048), and maps an inner adapter exception to a failed
+result (D-052) before waiting on the inner adapter; dimensions
 omitted on both stay unbounded on the experiment POST.
 """
 from __future__ import annotations

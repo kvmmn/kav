@@ -55,8 +55,9 @@ YOUR LOOP:
   search space before POST (D-050), and maps a server 400
   search_space_violation / budget_exceeded to SpecValidationError
   (D-051). POST `/experiments` also rejects specs outside the host
-  search space (D-047) and honors filled wall time as a timeout
-  result (D-048) before waiting on the inner adapter.
+  search space (D-047), honors filled wall time as a timeout
+  result (D-048), and maps an inner adapter exception to a failed
+  ExperimentResult (D-052) before waiting on the inner adapter.
 - After results arrive (ingest_result by the runner), failed/timeout/rejected
   already have an `inconclusive` finding (D-040). If the host reported
   cost_actual above the spec budget (else the manifest ceiling; after
