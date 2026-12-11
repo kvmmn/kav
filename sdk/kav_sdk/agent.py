@@ -58,6 +58,8 @@ YOUR LOOP:
   search space (D-047), honors filled wall time as a timeout
   result (D-048), and maps an inner adapter exception to a failed
   ExperimentResult (D-052) before waiting on the inner adapter.
+  The HTTP client maps a 5xx or transport error on that POST to
+  the same failed result (D-053).
 - After results arrive (ingest_result by the runner), failed/timeout/rejected
   already have an `inconclusive` finding (D-040). If the host reported
   cost_actual above the spec budget (else the manifest ceiling; after

@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-052)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-053)."""
 import time
 
 import pytest
@@ -676,3 +676,134 @@ def test_http_server_inner_spec_error_still_400():
         assert status == 400
         assert "budget_exceeded" in body
         assert raising.posted is not None
+
+
+class _FiveHundredServer:
+    """Non-KAV host: GET contract docs succeed; POST /experiments is HTTP 500."""
+
+    def __init__(self):
+        import json
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        man = manifest()
+        sp = space()
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, _format, *_args):
+                return
+
+            def _send(self, status, payload):
+                body = json.dumps(payload, default=str).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                path = self.path.split("?", 1)[0].rstrip("/") or "/"
+                if path == "/v0.1/manifest":
+                    self._send(200, man.model_dump(mode="json"))
+                    return
+                if path == "/v0.1/search-space":
+                    self._send(200, sp.model_dump(mode="json"))
+                    return
+                self._send(404, {"error": {"code": "not_found", "message": path}})
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                raw = self.rfile.read(length) if length else b""
+                path = self.path.split("?", 1)[0].rstrip("/") or "/"
+                if path == "/v0.1/results":
+                    payload = json.loads(raw.decode("utf-8")) if raw else {}
+                    self._send(200, payload)
+                    return
+                self._send(
+                    500,
+                    {"error": {"code": "boom", "message": "host crashed"}},
+                )
+
+        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._thread = None
+
+    @property
+    def base_url(self):
+        h, p = self._httpd.server_address[:2]
+        return f"http://{h}:{p}"
+
+    def start(self):
+        from threading import Thread
+
+        self._thread = Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread.start()
+        return self
+
+    def stop(self):
+        self._httpd.shutdown()
+        self._httpd.server_close()
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self, *_exc):
+        self.stop()
+
+
+def test_http_client_experiment_5xx_is_failed_result():
+    with _FiveHundredServer() as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        result = remote.run_experiment(spec("exp-http90"))
+        assert result.status.value == "failed"
+        assert result.error is not None
+        assert result.error.code == "host_error"
+        assert "HTTP 500" in result.error.message
+
+
+def test_http_client_experiment_transport_error_is_failed_result():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        orig = remote._request
+
+        def boom(method, path, body=None, **kwargs):
+            if method == "POST" and path == "/v0.1/experiments":
+                raise OSError("connection reset")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = boom
+        result = remote.run_experiment(spec("exp-http91"))
+        assert result.status.value == "failed"
+        assert result.error is not None
+        assert result.error.code == "host_error"
+        assert "connection reset" in result.error.message
+
+
+def test_http_client_experiment_4xx_stays_runtime_error():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        orig = remote._request
+
+        def not_found(method, path, body=None, **kwargs):
+            if method == "POST" and path == "/v0.1/experiments":
+                raise RuntimeError("HTTP 404: missing")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = not_found
+        with pytest.raises(RuntimeError, match="HTTP 404"):
+            remote.run_experiment(spec("exp-http92"))
+
+
+def test_host_runner_http_5xx_is_ingested(mem):
+    with _FiveHundredServer() as srv:
+        runner = HostRunner(mem, HttpHostAdapter(srv.base_url))
+        runner.attach()
+        tools = {t.__name__: t for t in make_kav_tools(mem)}
+        tools["issue_spec"](spec("exp-http93").model_dump_json())
+        assert runner.drain_pending() == 1
+        row = mem.get_experiment("exp-http93")
+        assert row["status"] == "failed"
+        assert mem.pending_specs() == []
+        runner.close()

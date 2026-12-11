@@ -14,7 +14,10 @@ budget that exceeds the host ceiling (D-046 / Law 2), runs full
 search-space validation (D-047 / Law 2), honors filled wall time
 as a timeout result (D-048 / Law 2), and maps an inner adapter
 exception to a first-class `failed` result (D-052 / D-013) before
-the inner adapter is waited on. Unknown, frozen, or out-of-domain
+the inner adapter is waited on. The HTTP client maps a 5xx or
+transport error on the experiment POST to the same failed grain
+(D-053 / D-013) so a non-KAV 500 host still presents a first-class
+`ExperimentResult` to HostRunner. Unknown, frozen, or out-of-domain
 changes — and project_id mismatch — raise on the client and return
 400 on the server. Other 4xx stay `RuntimeError`. Dimensions omitted
 on both stay unbounded. Other operations keep the constructor timeout.
@@ -22,7 +25,7 @@ on both stay unbounded. Other operations keep the constructor timeout.
 from __future__ import annotations
 
 import json
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
@@ -80,12 +83,17 @@ def _spec_error_code(exc: BaseException) -> str:
 
 
 def _failed_host_result(spec: ExperimentSpec, exc: BaseException) -> ExperimentResult:
-    """Map an inner adapter exception to a first-class failed result (D-052)."""
+    """Map a host/transport exception to a first-class failed result (D-052 / D-053)."""
     return ExperimentResult(
         experiment_id=spec.experiment_id,
         status=ResultStatus.failed,
         error=ErrorInfo(code="host_error", message=str(exc)[:500]),
     )
+
+
+def _is_http_5xx(exc: RuntimeError) -> bool:
+    """True when `_request` raised for an HTTP 5xx on the experiment POST."""
+    return str(exc).startswith("HTTP 5")
 
 
 def _invoke_inner_adapter(
@@ -337,13 +345,16 @@ class HttpHostAdapter:
         `search_space_violation` or `budget_exceeded` (stale client
         snapshot, or a caller that skipped the local gate), raise
         `SpecValidationError` rather than `RuntimeError` (D-051). Other
-        4xx stay `RuntimeError`. Omitted dimensions still inherit onto
-        the posted spec (D-044 / D-042). Filled `max_wall_time_seconds` is
-        the socket timeout (D-043). Dimensions omitted on both stay
-        unbounded — the constructor timeout does not apply to this call.
-        Manifest / search-space / report keep that constructor timeout. On
-        socket timeout KAV returns `status=timeout` and does not kill the
-        host evaluator (Law 1); it stops waiting (Law 2).
+        4xx stay `RuntimeError`. A 5xx or transport error on this POST
+        returns `status=failed` / `error.code=host_error` (D-053 / D-013)
+        so HostRunner still ingests a first-class result. Omitted
+        dimensions still inherit onto the posted spec (D-044 / D-042).
+        Filled `max_wall_time_seconds` is the socket timeout (D-043).
+        Dimensions omitted on both stay unbounded — the constructor
+        timeout does not apply to this call. Manifest / search-space /
+        report keep that constructor timeout. On socket timeout KAV
+        returns `status=timeout` and does not kill the host evaluator
+        (Law 1); it stops waiting (Law 2).
         """
         manifest = self.manifest()
         try:
@@ -374,6 +385,14 @@ class HttpHostAdapter:
                     ),
                 ),
             )
+        except SpecValidationError:
+            raise
+        except RuntimeError as exc:
+            if not _is_http_5xx(exc):
+                raise
+            return _failed_host_result(spec, exc)
+        except (OSError, HTTPException) as exc:
+            return _failed_host_result(spec, exc)
 
     def report_result(self, result: ExperimentResult) -> ExperimentResult:
         return ExperimentResult.model_validate(

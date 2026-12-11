@@ -18,8 +18,10 @@ the HTTP server inherits omitted budget (D-045), rejects declared
 budget over the host ceiling (D-046), runs full search-space
 validation (D-047), honors filled wall time as a timeout
 result (D-048), and maps an inner adapter exception to a failed
-result (D-052) before waiting on the inner adapter; dimensions
-omitted on both stay unbounded on the experiment POST.
+result (D-052) before waiting on the inner adapter; the HTTP
+client maps a 5xx or transport error on that POST to the same
+failed grain (D-053); dimensions omitted on both stay unbounded
+on the experiment POST.
 """
 from __future__ import annotations
 
