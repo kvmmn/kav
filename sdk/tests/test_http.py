@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-054)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-055)."""
 import time
 
 import pytest
@@ -957,5 +957,83 @@ def test_host_runner_http_get_5xx_is_ingested(mem):
         assert runner.drain_pending() == 1
         row = mem.get_experiment("exp-http98")
         assert row["status"] == "failed"
+        assert mem.pending_specs() == []
+        runner.close()
+
+
+def test_http_client_report_5xx_returns_original():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        completed = remote.run_experiment(spec("exp-http99"))
+        assert completed.status.value == "completed"
+        orig = remote._request
+
+        def boom(method, path, body=None, **kwargs):
+            if method == "POST" and path == "/v0.1/results":
+                raise RuntimeError("HTTP 500: report crashed")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = boom
+        echoed = remote.report_result(completed)
+        assert echoed.experiment_id == completed.experiment_id
+        assert echoed.status.value == "completed"
+        assert echoed.evidence.metric_value == completed.evidence.metric_value
+
+
+def test_http_client_report_transport_error_returns_original():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        completed = remote.run_experiment(spec("exp-http100"))
+        orig = remote._request
+
+        def boom(method, path, body=None, **kwargs):
+            if method == "POST" and path == "/v0.1/results":
+                raise OSError("connection reset")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = boom
+        echoed = remote.report_result(completed)
+        assert echoed.status.value == "completed"
+        assert echoed.experiment_id == completed.experiment_id
+
+
+def test_http_client_report_4xx_stays_runtime_error():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        completed = remote.run_experiment(spec("exp-http101"))
+        orig = remote._request
+
+        def not_found(method, path, body=None, **kwargs):
+            if method == "POST" and path == "/v0.1/results":
+                raise RuntimeError("HTTP 404: missing")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = not_found
+        with pytest.raises(RuntimeError, match="HTTP 404"):
+            remote.report_result(completed)
+
+
+def test_host_runner_http_report_5xx_is_ingested(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        runner = HostRunner(mem, remote)
+        runner.attach()
+        orig = remote._request
+
+        def boom(method, path, body=None, **kwargs):
+            if method == "POST" and path == "/v0.1/results":
+                raise RuntimeError("HTTP 500: report crashed")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = boom
+        tools = {t.__name__: t for t in make_kav_tools(mem)}
+        tools["issue_spec"](spec("exp-http102").model_dump_json())
+        assert runner.drain_pending() == 1
+        row = mem.get_experiment("exp-http102")
+        assert row["status"] == "completed"
         assert mem.pending_specs() == []
         runner.close()

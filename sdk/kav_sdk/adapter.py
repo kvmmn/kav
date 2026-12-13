@@ -20,8 +20,9 @@ validation (D-047), honors filled wall time as a timeout
 result (D-048), and maps an inner adapter exception to a failed
 result (D-052) before waiting on the inner adapter; the HTTP
 client maps a 5xx or transport error on that POST to the same
-failed grain (D-053), and the same mapping on GET `/manifest`
-and GET `/search-space` inside `run_experiment` (D-054);
+failed grain (D-053), the same mapping on GET `/manifest`
+and GET `/search-space` inside `run_experiment` (D-054), and
+POST `/results` 5xx / transport to the original result (D-055);
 dimensions omitted on both stay unbounded on the experiment POST.
 """
 from __future__ import annotations

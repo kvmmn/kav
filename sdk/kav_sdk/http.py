@@ -19,8 +19,10 @@ transport error on the experiment POST to the same failed grain
 (D-053 / D-013), and the same mapping on GET `/manifest` and
 GET `/search-space` inside `run_experiment` (D-054 / D-013), so a
 non-KAV 500 host still presents a first-class `ExperimentResult` to
-HostRunner before the POST is sent. Direct `manifest()` /
-`search_space()` / `report_result()` still raise. Unknown, frozen, or
+HostRunner before the POST is sent. POST `/results` 5xx /
+transport returns the original result (D-055 / Law 1) so
+HostRunner still ingests after a completed run. Direct `manifest()` /
+`search_space()` still raise. Unknown, frozen, or
 out-of-domain changes — and project_id mismatch — raise on the client
 and return 400 on the server. Other 4xx stay `RuntimeError`.
 Dimensions omitted on both stay unbounded. Other operations keep
@@ -355,7 +357,8 @@ class HttpHostAdapter:
         mapping applies to GET `/manifest` and GET `/search-space`
         inside this call (D-054 / D-013) so a 500 host still presents
         a first-class result before POST. Direct `manifest()` /
-        `search_space()` / `report_result()` still raise. Constructor
+        `search_space()` still raise. POST `/results` 5xx / transport
+        returns the original result (D-055). Constructor
         timeout on those GETs still raises `TimeoutError` — it is not
         declared wall time (D-043). Omitted dimensions still inherit
         onto the posted spec (D-044 / D-042). Filled
@@ -417,6 +420,27 @@ class HttpHostAdapter:
             return _failed_host_result(spec, exc)
 
     def report_result(self, result: ExperimentResult) -> ExperimentResult:
-        return ExperimentResult.model_validate(
-            self._request("POST", "/v0.1/results", result.model_dump(mode="json"))
-        )
+        """POST the result; 5xx / transport returns the original (D-055 / Law 1).
+
+        HostRunner always calls this after `run_experiment`. A 5xx or
+        `OSError` / `HTTPException` (other than `TimeoutError`) must not
+        drop a completed measurement. Direct `manifest()` /
+        `search_space()` still raise. Constructor timeout still raises
+        `TimeoutError`. 4xx stays `RuntimeError`.
+        """
+        try:
+            return ExperimentResult.model_validate(
+                self._request(
+                    "POST", "/v0.1/results", result.model_dump(mode="json")
+                )
+            )
+        except TimeoutError:
+            raise
+        except SpecValidationError:
+            raise
+        except RuntimeError as exc:
+            if not _is_http_5xx(exc):
+                raise
+            return result
+        except (OSError, HTTPException):
+            return result
