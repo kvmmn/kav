@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-055)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-056)."""
 import time
 
 import pytest
@@ -1036,4 +1036,99 @@ def test_host_runner_http_report_5xx_is_ingested(mem):
         row = mem.get_experiment("exp-http102")
         assert row["status"] == "completed"
         assert mem.pending_specs() == []
+        runner.close()
+
+
+class _RaisingReportHost:
+    """HostAdapter whose report_result raises after recording the result."""
+
+    def __init__(self, inner, exc=None):
+        self.inner = inner
+        self.reported = None
+        self.exc = exc if exc is not None else RuntimeError("report exploded")
+
+    def manifest(self):
+        return self.inner.manifest()
+
+    def search_space(self):
+        return self.inner.search_space()
+
+    def run_experiment(self, spec):
+        return self.inner.run_experiment(spec)
+
+    def report_result(self, result):
+        self.reported = result
+        raise self.exc
+
+
+def _raw_post_result(base_url, posted):
+    from http.client import HTTPConnection
+    from urllib.parse import urlparse
+
+    parsed = urlparse(base_url)
+    conn = HTTPConnection(parsed.hostname, parsed.port, timeout=5)
+    conn.request(
+        "POST",
+        "/v0.1/results",
+        body=posted.model_dump_json() if hasattr(posted, "model_dump_json") else posted,
+        headers={"Content-Type": "application/json"},
+    )
+    resp = conn.getresponse()
+    status = resp.status
+    body = resp.read().decode("utf-8")
+    conn.close()
+    return status, body
+
+
+def test_http_server_report_inner_exception_returns_original():
+    import json
+
+    raising = _RaisingReportHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(raising) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        completed = remote.run_experiment(spec("exp-http110"))
+        assert completed.status.value == "completed"
+        status, body = _raw_post_result(srv.base_url, completed)
+        payload = json.loads(body)
+        assert status == 200
+        assert payload["status"] == "completed"
+        assert payload["experiment_id"] == completed.experiment_id
+        assert payload["evidence"]["metric_value"] == completed.evidence.metric_value
+        assert raising.reported is not None
+        assert raising.reported.experiment_id == completed.experiment_id
+
+
+def test_http_client_report_inner_exception_returns_original():
+    raising = _RaisingReportHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(raising) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        completed = remote.run_experiment(spec("exp-http111"))
+        echoed = remote.report_result(completed)
+        assert echoed.experiment_id == completed.experiment_id
+        assert echoed.status.value == "completed"
+        assert echoed.evidence.metric_value == completed.evidence.metric_value
+        assert raising.reported is not None
+
+
+def test_http_server_report_invalid_result_still_400():
+    raising = _RaisingReportHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(raising) as srv:
+        status, body = _raw_post_result(srv.base_url, "{}")
+        assert status == 400
+        assert "invalid_result" in body
+        assert raising.reported is None
+
+
+def test_host_runner_http_report_inner_exception_is_ingested(mem):
+    raising = _RaisingReportHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(raising) as srv:
+        runner = HostRunner(mem, HttpHostAdapter(srv.base_url))
+        runner.attach()
+        tools = {t.__name__: t for t in make_kav_tools(mem)}
+        tools["issue_spec"](spec("exp-http112").model_dump_json())
+        assert runner.drain_pending() == 1
+        row = mem.get_experiment("exp-http112")
+        assert row["status"] == "completed"
+        assert mem.pending_specs() == []
+        assert raising.reported is not None
         runner.close()

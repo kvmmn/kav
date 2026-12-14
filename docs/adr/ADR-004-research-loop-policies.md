@@ -54,6 +54,8 @@ rich-digest off-desk row cap; omitted keeps the local value (default 30).
   (D-054) so a 500 docs host still presents that result before POST;
   POST `/results` 5xx / transport returns the original result
   (D-055) so HostRunner still ingests a completed measurement;
+  an inner adapter exception on POST `/results` also returns the
+  original result (D-056) instead of HTTP 500;
   direct `manifest()` / `search_space()` still raise; dimensions
   omitted on both stay unbounded on that call
   (constructor timeout still applies to manifest / search-space /
@@ -83,6 +85,6 @@ rich-digest off-desk row cap; omitted keeps the local value (default 30).
   `circuit_policy.threshold`; omitted keeps local values (default 3).
 
 ## Laws check
-L1 ✓ host still measures · L2 ✓ declared wall time is timeout (HostRunner wait, HTTP client experiment POST, and HTTP server wait for the inner adapter); omitted spec budget inherits the manifest ceiling at issue, on the HTTP client POST, and again on the HTTP server before the inner adapter; a declared spec budget over that ceiling is rejected on the HTTP client before POST and on POST `/experiments`; unknown / frozen / out-of-domain changes are rejected on the HTTP client before POST and on POST `/experiments`; a server 400 `search_space_violation` / `budget_exceeded` is `SpecValidationError` on the HTTP client, not a generic transport error; an inner adapter exception on POST `/experiments` is 200 `status=failed`, not HTTP 500; a 5xx or transport error on the HTTP client experiment POST is `status=failed`, not a raised `RuntimeError`; a 5xx or transport error on GET `/manifest` or GET `/search-space` inside `run_experiment` is `status=failed`, not a raised `RuntimeError`; a 5xx or transport error on POST `/results` returns the original `ExperimentResult`, not a raised `RuntimeError`; reported cost_actual over budget is an operational finding ·
+L1 ✓ host still measures · L2 ✓ declared wall time is timeout (HostRunner wait, HTTP client experiment POST, and HTTP server wait for the inner adapter); omitted spec budget inherits the manifest ceiling at issue, on the HTTP client POST, and again on the HTTP server before the inner adapter; a declared spec budget over that ceiling is rejected on the HTTP client before POST and on POST `/experiments`; unknown / frozen / out-of-domain changes are rejected on the HTTP client before POST and on POST `/experiments`; a server 400 `search_space_violation` / `budget_exceeded` is `SpecValidationError` on the HTTP client, not a generic transport error; an inner adapter exception on POST `/experiments` is 200 `status=failed`, not HTTP 500; a 5xx or transport error on the HTTP client experiment POST is `status=failed`, not a raised `RuntimeError`; a 5xx or transport error on GET `/manifest` or GET `/search-space` inside `run_experiment` is `status=failed`, not a raised `RuntimeError`; a 5xx or transport error on POST `/results` returns the original `ExperimentResult`, not a raised `RuntimeError`; an inner adapter exception on POST `/results` is 200 original result, not HTTP 500; reported cost_actual over budget is an operational finding ·
 L3 ✓ every route produces lineage-traced findings · L4 ✓ all memory
 project-local · L5 ✓ no new host demands.

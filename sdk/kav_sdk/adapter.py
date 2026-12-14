@@ -23,7 +23,9 @@ client maps a 5xx or transport error on that POST to the same
 failed grain (D-053), the same mapping on GET `/manifest`
 and GET `/search-space` inside `run_experiment` (D-054), and
 POST `/results` 5xx / transport to the original result (D-055);
-dimensions omitted on both stay unbounded on the experiment POST.
+an inner adapter exception on POST `/results` also returns the
+original result (D-056); dimensions omitted on both stay unbounded
+on the experiment POST.
 """
 from __future__ import annotations
 

@@ -21,7 +21,9 @@ GET `/search-space` inside `run_experiment` (D-054 / D-013), so a
 non-KAV 500 host still presents a first-class `ExperimentResult` to
 HostRunner before the POST is sent. POST `/results` 5xx /
 transport returns the original result (D-055 / Law 1) so
-HostRunner still ingests after a completed run. Direct `manifest()` /
+HostRunner still ingests after a completed run. An inner adapter
+exception on POST `/results` also returns the original result
+(D-056 / Law 1) instead of HTTP 500. Direct `manifest()` /
 `search_space()` still raise. Unknown, frozen, or
 out-of-domain changes — and project_id mismatch — raise on the client
 and return 400 on the server. Other 4xx stay `RuntimeError`.
@@ -117,6 +119,21 @@ def _invoke_inner_adapter(
         raise
     except Exception as exc:
         return _failed_host_result(spec, exc)
+
+
+def _invoke_inner_report(
+    adapter: HostAdapter, result: ExperimentResult
+) -> ExperimentResult:
+    """Echo the original result if inner report_result raises (D-056 / Law 1).
+
+    POST `/results` acknowledges a measurement that already exists. An
+    inner adapter exception must not become HTTP 500 and must not
+    rewrite a completed metric as `host_error`.
+    """
+    try:
+        return adapter.report_result(result)
+    except Exception:
+        return result
 
 
 def _run_experiment_honoring_wall(
@@ -252,7 +269,7 @@ def make_handler(adapter: HostAdapter) -> type[BaseHTTPRequestHandler]:
                 except ValidationError as exc:
                     self._send(400, {"error": {"code": "invalid_result", "message": str(exc)[:500]}})
                     return
-                reported = adapter.report_result(result)
+                reported = _invoke_inner_report(adapter, result)
                 self._send(200, reported.model_dump(mode="json"))
                 return
             self._send(404, {"error": {"code": "not_found", "message": path}})
@@ -358,7 +375,9 @@ class HttpHostAdapter:
         inside this call (D-054 / D-013) so a 500 host still presents
         a first-class result before POST. Direct `manifest()` /
         `search_space()` still raise. POST `/results` 5xx / transport
-        returns the original result (D-055). Constructor
+        returns the original result (D-055). An inner adapter
+        exception on POST `/results` also returns the original
+        (D-056). Constructor
         timeout on those GETs still raises `TimeoutError` — it is not
         declared wall time (D-043). Omitted dimensions still inherit
         onto the posted spec (D-044 / D-042). Filled
