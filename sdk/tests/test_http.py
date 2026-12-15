@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-056)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-057)."""
 import time
 
 import pytest
@@ -1131,4 +1131,129 @@ def test_host_runner_http_report_inner_exception_is_ingested(mem):
         assert row["status"] == "completed"
         assert mem.pending_specs() == []
         assert raising.reported is not None
+        runner.close()
+
+
+class _RaisingDocsHost:
+    """HostAdapter whose manifest or search_space raises."""
+
+    def __init__(self, inner, *, on="manifest", exc=None):
+        self.inner = inner
+        self.on = on
+        self.called = []
+        self.exc = exc if exc is not None else RuntimeError("docs exploded")
+
+    def manifest(self):
+        self.called.append("manifest")
+        if self.on == "manifest":
+            raise self.exc
+        return self.inner.manifest()
+
+    def search_space(self):
+        self.called.append("search-space")
+        if self.on == "search-space":
+            raise self.exc
+        return self.inner.search_space()
+
+    def run_experiment(self, spec):
+        return self.inner.run_experiment(spec)
+
+    def report_result(self, result):
+        return self.inner.report_result(result)
+
+
+def _raw_get(base_url, path):
+    from http.client import HTTPConnection
+    from urllib.parse import urlparse
+
+    parsed = urlparse(base_url)
+    conn = HTTPConnection(parsed.hostname, parsed.port, timeout=5)
+    conn.request("GET", path)
+    resp = conn.getresponse()
+    status = resp.status
+    body = resp.read().decode("utf-8")
+    conn.close()
+    return status, body
+
+
+def test_http_server_get_manifest_inner_exception_is_host_error():
+    import json
+
+    raising = _RaisingDocsHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(raising) as srv:
+        status, body = _raw_get(srv.base_url, "/v0.1/manifest")
+        payload = json.loads(body)
+        assert status == 503
+        assert payload["error"]["code"] == "host_error"
+        assert "exploded" in payload["error"]["message"]
+        assert "manifest" in raising.called
+
+
+def test_http_server_get_search_space_inner_exception_is_host_error():
+    import json
+
+    raising = _RaisingDocsHost(
+        SimulatedHost(manifest(), space(), true_metric), on="search-space"
+    )
+    with AdapterServer(raising) as srv:
+        status, body = _raw_get(srv.base_url, "/v0.1/search-space")
+        payload = json.loads(body)
+        assert status == 503
+        assert payload["error"]["code"] == "host_error"
+        assert "exploded" in payload["error"]["message"]
+        assert "search-space" in raising.called
+
+
+def test_http_server_get_docs_still_200_when_host_completes():
+    import json
+
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        status, body = _raw_get(srv.base_url, "/v0.1/manifest")
+        payload = json.loads(body)
+        assert status == 200
+        assert payload["project_id"] == "numerai-demo"
+        status, body = _raw_get(srv.base_url, "/v0.1/search-space")
+        payload = json.loads(body)
+        assert status == 200
+        assert payload["defaults"] == {"lr": 0.01}
+
+
+def test_http_client_get_docs_inner_exception_still_raises():
+    raising = _RaisingDocsHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(raising) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        with pytest.raises(RuntimeError, match="HTTP 503"):
+            remote.manifest()
+
+
+def test_http_client_run_maps_docs_inner_exception_to_failed():
+    raising = _RaisingDocsHost(SimulatedHost(manifest(), space(), true_metric))
+    with AdapterServer(raising) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        result = remote.run_experiment(spec("exp-http120"))
+        assert result.status.value == "failed"
+        assert result.error is not None
+        assert result.error.code == "host_error"
+        assert "HTTP 503" in result.error.message
+
+
+def test_host_runner_http_docs_inner_exception_is_ingested(mem):
+    raising = _RaisingDocsHost(
+        SimulatedHost(manifest(), space(), true_metric), on="search-space"
+    )
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        runner = HostRunner(mem, HttpHostAdapter(srv.base_url))
+        runner.attach()
+        runner.close()
+    with AdapterServer(raising) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        runner = HostRunner(mem, remote)
+        tools = {t.__name__: t for t in make_kav_tools(mem)}
+        tools["issue_spec"](spec("exp-http121").model_dump_json())
+        assert runner.drain_pending() == 1
+        row = mem.get_experiment("exp-http121")
+        assert row["status"] == "failed"
+        assert mem.pending_specs() == []
         runner.close()

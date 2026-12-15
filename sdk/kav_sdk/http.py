@@ -23,8 +23,10 @@ HostRunner before the POST is sent. POST `/results` 5xx /
 transport returns the original result (D-055 / Law 1) so
 HostRunner still ingests after a completed run. An inner adapter
 exception on POST `/results` also returns the original result
-(D-056 / Law 1) instead of HTTP 500. Direct `manifest()` /
-`search_space()` still raise. Unknown, frozen, or
+(D-056 / Law 1) instead of HTTP 500. GET `/manifest` and
+GET `/search-space` map an inner adapter exception to 503
+`host_error` (D-057 / D-013) instead of an uncaught HTTP 500.
+Direct `manifest()` / `search_space()` still raise. Unknown, frozen, or
 out-of-domain changes — and project_id mismatch — raise on the client
 and return 400 on the server. Other 4xx stay `RuntimeError`.
 Dimensions omitted on both stay unbounded. Other operations keep
@@ -121,6 +123,23 @@ def _invoke_inner_adapter(
         return _failed_host_result(spec, exc)
 
 
+def _docs_host_error(exc: BaseException) -> dict[str, Any]:
+    """JSON body for GET docs host failure (D-057 / D-013)."""
+    return {"error": {"code": "host_error", "message": str(exc)[:500]}}
+
+
+def _invoke_inner_docs(adapter: HostAdapter, which: str) -> Any:
+    """Return the docs payload; host exceptions stay for D-057 mapping.
+
+    GET `/manifest` and GET `/search-space` have no `ExperimentResult`
+    envelope. The handler maps a raised exception to 503 `host_error`
+    so KAV does not present an uncaught HTTP 500 (D-057 / D-013).
+    """
+    if which == "manifest":
+        return adapter.manifest().model_dump(mode="json")
+    return adapter.search_space().model_dump(mode="json")
+
+
 def _invoke_inner_report(
     adapter: HostAdapter, result: ExperimentResult
 ) -> ExperimentResult:
@@ -209,10 +228,16 @@ def make_handler(adapter: HostAdapter) -> type[BaseHTTPRequestHandler]:
         def do_GET(self) -> None:  # noqa: N802 — http.server API
             path = self.path.split("?", 1)[0].rstrip("/") or "/"
             if path == "/v0.1/manifest":
-                self._send(200, adapter.manifest().model_dump(mode="json"))
+                try:
+                    self._send(200, _invoke_inner_docs(adapter, "manifest"))
+                except Exception as exc:
+                    self._send(503, _docs_host_error(exc))
                 return
             if path == "/v0.1/search-space":
-                self._send(200, adapter.search_space().model_dump(mode="json"))
+                try:
+                    self._send(200, _invoke_inner_docs(adapter, "search-space"))
+                except Exception as exc:
+                    self._send(503, _docs_host_error(exc))
                 return
             if path == "/v0.1/openapi.json":
                 self._send(200, openapi)
@@ -377,7 +402,9 @@ class HttpHostAdapter:
         `search_space()` still raise. POST `/results` 5xx / transport
         returns the original result (D-055). An inner adapter
         exception on POST `/results` also returns the original
-        (D-056). Constructor
+        (D-056). GET `/manifest` and GET `/search-space` inner
+        adapter exceptions return 503 `host_error` (D-057). Direct
+        `manifest()` / `search_space()` still raise. Constructor
         timeout on those GETs still raises `TimeoutError` — it is not
         declared wall time (D-043). Omitted dimensions still inherit
         onto the posted spec (D-044 / D-042). Filled
@@ -443,8 +470,9 @@ class HttpHostAdapter:
 
         HostRunner always calls this after `run_experiment`. A 5xx or
         `OSError` / `HTTPException` (other than `TimeoutError`) must not
-        drop a completed measurement. Direct `manifest()` /
-        `search_space()` still raise. Constructor timeout still raises
+        drop a completed measurement.         Direct `manifest()` /
+        `search_space()` still raise. GET docs inner exceptions
+        return 503 `host_error` (D-057). Constructor timeout still raises
         `TimeoutError`. 4xx stays `RuntimeError`.
         """
         try:

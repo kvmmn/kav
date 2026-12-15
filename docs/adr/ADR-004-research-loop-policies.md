@@ -56,6 +56,8 @@ rich-digest off-desk row cap; omitted keeps the local value (default 30).
   (D-055) so HostRunner still ingests a completed measurement;
   an inner adapter exception on POST `/results` also returns the
   original result (D-056) instead of HTTP 500;
+  GET `/manifest` and GET `/search-space` inner adapter exceptions
+  return 503 `host_error` (D-057) instead of an uncaught HTTP 500;
   direct `manifest()` / `search_space()` still raise; dimensions
   omitted on both stay unbounded on that call
   (constructor timeout still applies to manifest / search-space /

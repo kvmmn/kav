@@ -63,7 +63,8 @@ YOUR LOOP:
   /manifest and GET /search-space inside run_experiment (D-054),
   and POST /results 5xx / transport to the original result (D-055).
   An inner adapter exception on POST /results also returns the
-  original result (D-056).
+  original result (D-056). GET /manifest and GET /search-space
+  inner adapter exceptions return 503 host_error (D-057).
 - After results arrive (ingest_result by the runner), failed/timeout/rejected
   already have an `inconclusive` finding (D-040). If the host reported
   cost_actual above the spec budget (else the manifest ceiling; after
