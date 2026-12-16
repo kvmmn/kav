@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-057)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-058)."""
 import time
 
 import pytest
@@ -9,7 +9,7 @@ from kav_sdk import (
     SpecValidationError,
 )
 from kav_sdk.adapter import HostAdapter, HostRunner, SimulatedHost
-from kav_sdk.http import AdapterServer, HttpHostAdapter, load_openapi
+from kav_sdk.http import AdapterServer, HostError, HttpHostAdapter, load_openapi
 from kav_sdk.memory import ProjectMemory
 from kav_sdk.tools import make_kav_tools
 
@@ -887,8 +887,9 @@ def test_http_client_get_manifest_5xx_during_run_is_failed_result():
         assert result.error is not None
         assert result.error.code == "host_error"
         assert "HTTP 500" in result.error.message
-        with pytest.raises(RuntimeError, match="HTTP 500"):
+        with pytest.raises(HostError, match="HTTP 500") as caught:
             remote.manifest()
+        assert caught.value.code == "host_error"
 
 
 def test_http_client_get_search_space_5xx_during_run_is_failed_result():
@@ -899,8 +900,9 @@ def test_http_client_get_search_space_5xx_during_run_is_failed_result():
         assert result.error is not None
         assert result.error.code == "host_error"
         assert "HTTP 500" in result.error.message
-        with pytest.raises(RuntimeError, match="HTTP 500"):
+        with pytest.raises(HostError, match="HTTP 500") as caught:
             remote.search_space()
+        assert caught.value.code == "host_error"
 
 
 def test_http_client_get_transport_error_during_run_is_failed_result():
@@ -1219,12 +1221,55 @@ def test_http_server_get_docs_still_200_when_host_completes():
         assert payload["defaults"] == {"lr": 0.01}
 
 
-def test_http_client_get_docs_inner_exception_still_raises():
+def test_http_client_get_docs_inner_exception_is_host_error():
     raising = _RaisingDocsHost(SimulatedHost(manifest(), space(), true_metric))
     with AdapterServer(raising) as srv:
         remote = HttpHostAdapter(srv.base_url)
-        with pytest.raises(RuntimeError, match="HTTP 503"):
+        with pytest.raises(HostError, match="HTTP 503") as caught:
             remote.manifest()
+        assert caught.value.code == "host_error"
+
+
+def test_http_client_direct_get_search_space_5xx_is_host_error():
+    with _FiveHundredGetServer("/v0.1/search-space") as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        with pytest.raises(HostError, match="HTTP 500") as caught:
+            remote.search_space()
+        assert caught.value.code == "host_error"
+
+
+def test_http_client_direct_get_docs_transport_is_host_error():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        orig = remote._request
+
+        def boom(method, path, body=None, **kwargs):
+            if method == "GET" and path == "/v0.1/manifest":
+                raise OSError("connection reset")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = boom
+        with pytest.raises(HostError, match="connection reset") as caught:
+            remote.manifest()
+        assert caught.value.code == "host_error"
+
+
+def test_http_client_direct_get_docs_4xx_stays_runtime_error():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        orig = remote._request
+
+        def not_found(method, path, body=None, **kwargs):
+            if method == "GET" and path == "/v0.1/search-space":
+                raise RuntimeError("HTTP 404: missing")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = not_found
+        with pytest.raises(RuntimeError, match="HTTP 404") as caught:
+            remote.search_space()
+        assert not isinstance(caught.value, HostError)
 
 
 def test_http_client_run_maps_docs_inner_exception_to_failed():

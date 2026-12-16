@@ -26,6 +26,8 @@ POST `/results` 5xx / transport to the original result (D-055);
 an inner adapter exception on POST `/results` also returns the
 original result (D-056); GET `/manifest` and GET `/search-space`
 inner adapter exceptions return 503 `host_error` (D-057);
+direct `manifest()` / `search_space()` map 5xx / transport to
+`HostError` (D-058);
 dimensions omitted on both stay unbounded
 on the experiment POST.
 """

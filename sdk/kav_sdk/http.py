@@ -26,7 +26,9 @@ exception on POST `/results` also returns the original result
 (D-056 / Law 1) instead of HTTP 500. GET `/manifest` and
 GET `/search-space` map an inner adapter exception to 503
 `host_error` (D-057 / D-013) instead of an uncaught HTTP 500.
-Direct `manifest()` / `search_space()` still raise. Unknown, frozen, or
+Direct `manifest()` / `search_space()` map 5xx / transport to
+`HostError` (`code=host_error`) (D-058 / D-013) instead of a
+generic `RuntimeError`. Unknown, frozen, or
 out-of-domain changes — and project_id mismatch — raise on the client
 and return 400 on the server. Other 4xx stay `RuntimeError`.
 Dimensions omitted on both stay unbounded. Other operations keep
@@ -104,6 +106,28 @@ def _failed_host_result(spec: ExperimentSpec, exc: BaseException) -> ExperimentR
 def _is_http_5xx(exc: RuntimeError) -> bool:
     """True when `_request` raised for an HTTP 5xx (GET or experiment POST)."""
     return str(exc).startswith("HTTP 5")
+
+
+class HostError(RuntimeError):
+    """First-class host/transport failure on docs GETs (D-058 / D-013).
+
+    GET `/manifest` and GET `/search-space` have no `ExperimentResult`
+    envelope. D-057 already maps a server inner exception to 503
+    `host_error`. Direct client calls raise this so a caller can
+    distinguish a host failure from other HTTP errors without
+    inventing a metric (Law 1).
+    """
+
+    def __init__(self, message: str, *, code: str = "host_error") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _docs_client_error(exc: BaseException) -> HostError:
+    """Wrap a 5xx / transport exception as HostError (D-058 / D-013)."""
+    if isinstance(exc, HostError):
+        return exc
+    return HostError(str(exc)[:500])
 
 
 def _invoke_inner_adapter(
@@ -376,11 +400,28 @@ class HttpHostAdapter:
         finally:
             conn.close()
 
+    def _docs_get(self, path: str, model: type[ProjectManifest] | type[SearchSpace]) -> Any:
+        """GET a docs payload; 5xx / transport is HostError (D-058 / D-013)."""
+        try:
+            return model.model_validate(self._request("GET", path))
+        except TimeoutError:
+            raise
+        except SpecValidationError:
+            raise
+        except RuntimeError as exc:
+            if not _is_http_5xx(exc):
+                raise
+            raise _docs_client_error(exc) from exc
+        except (OSError, HTTPException) as exc:
+            raise _docs_client_error(exc) from exc
+
     def manifest(self) -> ProjectManifest:
-        return ProjectManifest.model_validate(self._request("GET", "/v0.1/manifest"))
+        """GET `/v0.1/manifest`; 5xx / transport raises HostError (D-058)."""
+        return self._docs_get("/v0.1/manifest", ProjectManifest)
 
     def search_space(self) -> SearchSpace:
-        return SearchSpace.model_validate(self._request("GET", "/v0.1/search-space"))
+        """GET `/v0.1/search-space`; 5xx / transport raises HostError (D-058)."""
+        return self._docs_get("/v0.1/search-space", SearchSpace)
 
     def run_experiment(self, spec: ExperimentSpec) -> ExperimentResult:
         """POST the spec; reject over-ceiling, validate space, inherit, honor wall.
@@ -399,12 +440,12 @@ class HttpHostAdapter:
         mapping applies to GET `/manifest` and GET `/search-space`
         inside this call (D-054 / D-013) so a 500 host still presents
         a first-class result before POST. Direct `manifest()` /
-        `search_space()` still raise. POST `/results` 5xx / transport
+        `search_space()` raise `HostError` on 5xx / transport
+        (D-058). POST `/results` 5xx / transport
         returns the original result (D-055). An inner adapter
         exception on POST `/results` also returns the original
         (D-056). GET `/manifest` and GET `/search-space` inner
-        adapter exceptions return 503 `host_error` (D-057). Direct
-        `manifest()` / `search_space()` still raise. Constructor
+        adapter exceptions return 503 `host_error` (D-057). Constructor
         timeout on those GETs still raises `TimeoutError` — it is not
         declared wall time (D-043). Omitted dimensions still inherit
         onto the posted spec (D-044 / D-042). Filled
@@ -422,6 +463,8 @@ class HttpHostAdapter:
             raise
         except SpecValidationError:
             raise
+        except HostError as exc:
+            return _failed_host_result(spec, exc)
         except RuntimeError as exc:
             if not _is_http_5xx(exc):
                 raise
@@ -470,8 +513,9 @@ class HttpHostAdapter:
 
         HostRunner always calls this after `run_experiment`. A 5xx or
         `OSError` / `HTTPException` (other than `TimeoutError`) must not
-        drop a completed measurement.         Direct `manifest()` /
-        `search_space()` still raise. GET docs inner exceptions
+        drop a completed measurement. Direct `manifest()` /
+        `search_space()` raise `HostError` on 5xx / transport
+        (D-058). GET docs inner exceptions
         return 503 `host_error` (D-057). Constructor timeout still raises
         `TimeoutError`. 4xx stays `RuntimeError`.
         """
