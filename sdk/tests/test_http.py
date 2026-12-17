@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-058)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-059)."""
 import time
 
 import pytest
@@ -1301,4 +1301,70 @@ def test_host_runner_http_docs_inner_exception_is_ingested(mem):
         row = mem.get_experiment("exp-http121")
         assert row["status"] == "failed"
         assert mem.pending_specs() == []
+        runner.close()
+
+
+def test_host_runner_attach_get_manifest_5xx_returns_false(mem):
+    with _FiveHundredGetServer("/v0.1/manifest") as srv:
+        runner = HostRunner(mem, HttpHostAdapter(srv.base_url))
+        assert runner.attach() is False
+        assert mem.get_manifest() is None
+        assert mem.get_search_space() is None
+        runner.close()
+
+
+def test_host_runner_attach_get_search_space_5xx_returns_false(mem):
+    with _FiveHundredGetServer("/v0.1/search-space") as srv:
+        runner = HostRunner(mem, HttpHostAdapter(srv.base_url))
+        assert runner.attach() is False
+        assert mem.get_manifest() is None
+        assert mem.get_search_space() is None
+        runner.close()
+
+
+def test_host_runner_attach_docs_transport_returns_false(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        orig = remote._request
+
+        def boom(method, path, body=None, **kwargs):
+            if method == "GET" and path == "/v0.1/manifest":
+                raise OSError("connection reset")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = boom
+        runner = HostRunner(mem, remote)
+        assert runner.attach() is False
+        assert mem.get_manifest() is None
+        assert mem.get_search_space() is None
+        runner.close()
+
+
+def test_host_runner_attach_docs_4xx_stays_runtime_error(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        orig = remote._request
+
+        def not_found(method, path, body=None, **kwargs):
+            if method == "GET" and path == "/v0.1/search-space":
+                raise RuntimeError("HTTP 404: missing")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = not_found
+        runner = HostRunner(mem, remote)
+        with pytest.raises(RuntimeError, match="HTTP 404"):
+            runner.attach()
+        assert mem.get_manifest() is None
+        runner.close()
+
+
+def test_host_runner_attach_completing_still_true(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        runner = HostRunner(mem, HttpHostAdapter(srv.base_url))
+        assert runner.attach() is True
+        assert mem.get_manifest().name == "Demo"
+        assert mem.get_search_space().defaults == {"lr": 0.01}
         runner.close()

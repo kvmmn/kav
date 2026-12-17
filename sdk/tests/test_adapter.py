@@ -9,7 +9,7 @@ from kav_sdk import (
     ExperimentSpec, Evidence, Objective, Parameter, PolicyDecl, ProjectManifest,
     SearchSpace,
 )
-from kav_sdk.adapter import HostAdapter, HostRunner, SimulatedHost
+from kav_sdk.adapter import HostAdapter, HostError, HostRunner, SimulatedHost
 from kav_sdk.memory import (
     DESK_MINIMAL, DESK_RICH_DIGEST, PROMOTION_AUTO_GUARDED, PROMOTION_MANUAL,
     ProjectMemory,
@@ -63,10 +63,50 @@ def test_simulated_host_satisfies_protocol():
 def test_attach_writes_manifest_and_space(mem):
     runner = HostRunner(mem, SimulatedHost(manifest(), space(), true_metric))
     assert mem.get_manifest() is None
-    runner.attach()
+    assert runner.attach() is True
     assert mem.get_manifest().name == "Demo"
     assert mem.get_search_space().defaults == {"lr": 0.01}
     assert mem.get_promotion_policy()["mode"] == PROMOTION_MANUAL
+
+
+class _HostErrorDocs:
+    """In-process adapter whose docs GETs raise HostError (D-059)."""
+
+    def __init__(self, inner, *, on="manifest"):
+        self._inner = inner
+        self._on = on
+
+    def manifest(self):
+        if self._on in ("manifest", "both"):
+            raise HostError("docs host down", code="host_error")
+        return self._inner.manifest()
+
+    def search_space(self):
+        if self._on in ("search-space", "both"):
+            raise HostError("docs host down", code="host_error")
+        return self._inner.search_space()
+
+    def run_experiment(self, spec):
+        return self._inner.run_experiment(spec)
+
+    def report_result(self, result):
+        return self._inner.report_result(result)
+
+
+def test_attach_host_error_returns_false_without_inventing(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, _HostErrorDocs(inner, on="manifest"))
+    assert runner.attach() is False
+    assert mem.get_manifest() is None
+    assert mem.get_search_space() is None
+
+
+def test_attach_search_space_host_error_writes_neither(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, _HostErrorDocs(inner, on="search-space"))
+    assert runner.attach() is False
+    assert mem.get_manifest() is None
+    assert mem.get_search_space() is None
 
 
 def test_attach_seeds_auto_guarded_from_manifest(mem):

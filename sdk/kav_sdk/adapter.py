@@ -27,7 +27,9 @@ an inner adapter exception on POST `/results` also returns the
 original result (D-056); GET `/manifest` and GET `/search-space`
 inner adapter exceptions return 503 `host_error` (D-057);
 direct `manifest()` / `search_space()` map 5xx / transport to
-`HostError` (D-058);
+`HostError` (D-058); `HostRunner.attach` maps that `HostError` to
+`False` without inventing a `ProjectManifest` / `SearchSpace`
+(D-059);
 dimensions omitted on both stay unbounded
 on the experiment POST.
 """
@@ -50,6 +52,23 @@ from kav_sdk.models import (
     inherit_spec_budget,
 )
 from kav_sdk.tools import make_kav_tools
+
+
+class HostError(RuntimeError):
+    """First-class host/transport failure on docs GETs (D-058 / D-013 / D-059).
+
+    GET `/manifest` and GET `/search-space` have no `ExperimentResult`
+    envelope. D-057 already maps a server inner exception to 503
+    `host_error`. Direct client calls raise this so a caller can
+    distinguish a host failure from other HTTP errors without
+    inventing a metric (Law 1). `HostRunner.attach` maps it to
+    `False` rather than inventing a `ProjectManifest` / `SearchSpace`
+    (D-059).
+    """
+
+    def __init__(self, message: str, *, code: str = "host_error") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 @runtime_checkable
@@ -129,7 +148,7 @@ class HostRunner:
         self._futures: dict[str, Future[Any]] = {}
         self._pool: ThreadPoolExecutor | None = None
 
-    def attach(self) -> None:
+    def attach(self) -> bool:
         """Copy host declarations into project memory (adapter's job, not the agent's).
 
         `save_manifest` also seeds promotion_policy, desk_policy,
@@ -139,9 +158,21 @@ class HostRunner:
         `confirmations` / `desk` / `k` / `rejuvenation_every` /
         `plateau_window` / `digest_cap` / `max_inflight` / `circuit_breaker`
         keep project-local tunables.
+
+        Returns True when both declarations were saved. A `HostError` on
+        either GET is a host failure with no `ProjectManifest` /
+        `SearchSpace` envelope — attach returns False and writes neither
+        (D-059 / Law 1). Direct `manifest()` / `search_space()` still
+        raise `HostError` (D-058). TimeoutError and GET 4xx still raise.
         """
-        self.memory.save_manifest(self.adapter.manifest())
-        self.memory.save_search_space(self.adapter.search_space())
+        try:
+            declared = self.adapter.manifest()
+            space = self.adapter.search_space()
+        except HostError:
+            return False
+        self.memory.save_manifest(declared)
+        self.memory.save_search_space(space)
+        return True
 
     def dispatch_pending(self) -> int:
         """Start queued specs up to max_inflight without waiting (D-030).

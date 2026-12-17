@@ -28,7 +28,9 @@ GET `/search-space` map an inner adapter exception to 503
 `host_error` (D-057 / D-013) instead of an uncaught HTTP 500.
 Direct `manifest()` / `search_space()` map 5xx / transport to
 `HostError` (`code=host_error`) (D-058 / D-013) instead of a
-generic `RuntimeError`. Unknown, frozen, or
+generic `RuntimeError`. `HostRunner.attach` maps that `HostError`
+to `False` without inventing a `ProjectManifest` / `SearchSpace`
+(D-059 / Law 1). Unknown, frozen, or
 out-of-domain changes — and project_id mismatch — raise on the client
 and return 400 on the server. Other 4xx stay `RuntimeError`.
 Dimensions omitted on both stay unbounded. Other operations keep
@@ -46,7 +48,7 @@ from urllib.parse import urlparse
 
 from pydantic import ValidationError
 
-from kav_sdk.adapter import HostAdapter
+from kav_sdk.adapter import HostAdapter, HostError
 from kav_sdk.models import (
     ErrorInfo,
     ExperimentResult,
@@ -106,21 +108,6 @@ def _failed_host_result(spec: ExperimentSpec, exc: BaseException) -> ExperimentR
 def _is_http_5xx(exc: RuntimeError) -> bool:
     """True when `_request` raised for an HTTP 5xx (GET or experiment POST)."""
     return str(exc).startswith("HTTP 5")
-
-
-class HostError(RuntimeError):
-    """First-class host/transport failure on docs GETs (D-058 / D-013).
-
-    GET `/manifest` and GET `/search-space` have no `ExperimentResult`
-    envelope. D-057 already maps a server inner exception to 503
-    `host_error`. Direct client calls raise this so a caller can
-    distinguish a host failure from other HTTP errors without
-    inventing a metric (Law 1).
-    """
-
-    def __init__(self, message: str, *, code: str = "host_error") -> None:
-        super().__init__(message)
-        self.code = code
 
 
 def _docs_client_error(exc: BaseException) -> HostError:
@@ -439,9 +426,10 @@ class HttpHostAdapter:
         so HostRunner still ingests a first-class result. The same
         mapping applies to GET `/manifest` and GET `/search-space`
         inside this call (D-054 / D-013) so a 500 host still presents
-        a first-class result before POST. Direct `manifest()` /
+        a first-class result before POST.         Direct `manifest()` /
         `search_space()` raise `HostError` on 5xx / transport
-        (D-058). POST `/results` 5xx / transport
+        (D-058). `HostRunner.attach` maps that `HostError` to `False`
+        (D-059). POST `/results` 5xx / transport
         returns the original result (D-055). An inner adapter
         exception on POST `/results` also returns the original
         (D-056). GET `/manifest` and GET `/search-space` inner
@@ -515,7 +503,8 @@ class HttpHostAdapter:
         `OSError` / `HTTPException` (other than `TimeoutError`) must not
         drop a completed measurement. Direct `manifest()` /
         `search_space()` raise `HostError` on 5xx / transport
-        (D-058). GET docs inner exceptions
+        (D-058). `HostRunner.attach` maps that `HostError` to `False`
+        (D-059). GET docs inner exceptions
         return 503 `host_error` (D-057). Constructor timeout still raises
         `TimeoutError`. 4xx stays `RuntimeError`.
         """
