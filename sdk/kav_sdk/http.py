@@ -29,8 +29,9 @@ GET `/search-space` map an inner adapter exception to 503
 Direct `manifest()` / `search_space()` map 5xx / transport to
 `HostError` (`code=host_error`) (D-058 / D-013) instead of a
 generic `RuntimeError`. `HostRunner.attach` maps that `HostError`
-to `False` without inventing a `ProjectManifest` / `SearchSpace`
-(D-059 / Law 1). Unknown, frozen, or
+or a constructor `TimeoutError` to `False` without inventing a
+`ProjectManifest` / `SearchSpace` (D-059 / D-060 / Law 1).
+Unknown, frozen, or
 out-of-domain changes — and project_id mismatch — raise on the client
 and return 400 on the server. Other 4xx stay `RuntimeError`.
 Dimensions omitted on both stay unbounded. Other operations keep
@@ -428,14 +429,15 @@ class HttpHostAdapter:
         inside this call (D-054 / D-013) so a 500 host still presents
         a first-class result before POST.         Direct `manifest()` /
         `search_space()` raise `HostError` on 5xx / transport
-        (D-058). `HostRunner.attach` maps that `HostError` to `False`
-        (D-059). POST `/results` 5xx / transport
+        (D-058). `HostRunner.attach` maps that `HostError` or a
+        constructor `TimeoutError` to `False` (D-059 / D-060). POST
+        `/results` 5xx / transport
         returns the original result (D-055). An inner adapter
         exception on POST `/results` also returns the original
         (D-056). GET `/manifest` and GET `/search-space` inner
-        adapter exceptions return 503 `host_error` (D-057). Constructor
-        timeout on those GETs still raises `TimeoutError` — it is not
-        declared wall time (D-043). Omitted dimensions still inherit
+        adapter exceptions return 503 `host_error` (D-057). Direct
+        constructor timeout on those GETs still raises `TimeoutError`
+        — it is not declared wall time (D-043). Omitted dimensions still inherit
         onto the posted spec (D-044 / D-042). Filled
         `max_wall_time_seconds` is the socket timeout (D-043).
         Dimensions omitted on both stay unbounded — the constructor
@@ -503,10 +505,11 @@ class HttpHostAdapter:
         `OSError` / `HTTPException` (other than `TimeoutError`) must not
         drop a completed measurement. Direct `manifest()` /
         `search_space()` raise `HostError` on 5xx / transport
-        (D-058). `HostRunner.attach` maps that `HostError` to `False`
-        (D-059). GET docs inner exceptions
-        return 503 `host_error` (D-057). Constructor timeout still raises
-        `TimeoutError`. 4xx stays `RuntimeError`.
+        (D-058). `HostRunner.attach` maps that `HostError` or a
+        constructor `TimeoutError` to `False` (D-059 / D-060). GET
+        docs inner exceptions return 503 `host_error` (D-057). Direct
+        constructor timeout still raises `TimeoutError`. 4xx stays
+        `RuntimeError`.
         """
         try:
             return ExperimentResult.model_validate(

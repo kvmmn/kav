@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-059)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-060)."""
 import time
 
 import pytest
@@ -1357,6 +1357,76 @@ def test_host_runner_attach_docs_4xx_stays_runtime_error(mem):
         with pytest.raises(RuntimeError, match="HTTP 404"):
             runner.attach()
         assert mem.get_manifest() is None
+        runner.close()
+
+
+def test_http_client_direct_get_docs_timeout_stays_timeout_error():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        orig = remote._request
+
+        def timed_out(method, path, body=None, **kwargs):
+            if method == "GET" and path == "/v0.1/manifest":
+                raise TimeoutError("docs GET timed out")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = timed_out
+        with pytest.raises(TimeoutError, match="docs GET timed out"):
+            remote.manifest()
+
+
+def test_http_client_run_docs_timeout_stays_timeout_error():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        orig = remote._request
+
+        def timed_out(method, path, body=None, **kwargs):
+            if method == "GET" and path == "/v0.1/search-space":
+                raise TimeoutError("docs GET timed out")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = timed_out
+        with pytest.raises(TimeoutError, match="docs GET timed out"):
+            remote.run_experiment(spec("exp-http160"))
+
+
+def test_host_runner_attach_docs_timeout_returns_false(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        orig = remote._request
+
+        def timed_out(method, path, body=None, **kwargs):
+            if method == "GET" and path == "/v0.1/manifest":
+                raise TimeoutError("docs GET timed out")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = timed_out
+        runner = HostRunner(mem, remote)
+        assert runner.attach() is False
+        assert mem.get_manifest() is None
+        assert mem.get_search_space() is None
+        runner.close()
+
+
+def test_host_runner_attach_search_space_timeout_returns_false(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        orig = remote._request
+
+        def timed_out(method, path, body=None, **kwargs):
+            if method == "GET" and path == "/v0.1/search-space":
+                raise TimeoutError("docs GET timed out")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = timed_out
+        runner = HostRunner(mem, remote)
+        assert runner.attach() is False
+        assert mem.get_manifest() is None
+        assert mem.get_search_space() is None
         runner.close()
 
 

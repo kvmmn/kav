@@ -109,6 +109,55 @@ def test_attach_search_space_host_error_writes_neither(mem):
     assert mem.get_search_space() is None
 
 
+class _TimeoutDocs:
+    """In-process adapter whose docs GETs raise TimeoutError (D-060)."""
+
+    def __init__(self, inner, *, on="manifest"):
+        self._inner = inner
+        self._on = on
+
+    def manifest(self):
+        if self._on in ("manifest", "both"):
+            raise TimeoutError("docs GET timed out")
+        return self._inner.manifest()
+
+    def search_space(self):
+        if self._on in ("search-space", "both"):
+            raise TimeoutError("docs GET timed out")
+        return self._inner.search_space()
+
+    def run_experiment(self, spec):
+        return self._inner.run_experiment(spec)
+
+    def report_result(self, result):
+        return self._inner.report_result(result)
+
+
+def test_attach_timeout_returns_false_without_inventing(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, _TimeoutDocs(inner, on="manifest"))
+    assert runner.attach() is False
+    assert mem.get_manifest() is None
+    assert mem.get_search_space() is None
+
+
+def test_attach_search_space_timeout_writes_neither(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, _TimeoutDocs(inner, on="search-space"))
+    assert runner.attach() is False
+    assert mem.get_manifest() is None
+    assert mem.get_search_space() is None
+
+
+def test_direct_docs_timeout_still_raises():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    host = _TimeoutDocs(inner, on="both")
+    with pytest.raises(TimeoutError, match="docs GET timed out"):
+        host.manifest()
+    with pytest.raises(TimeoutError, match="docs GET timed out"):
+        host.search_space()
+
+
 def test_attach_seeds_auto_guarded_from_manifest(mem):
     host = SimulatedHost(
         manifest().model_copy(update={"policy": PolicyDecl(promotion="auto_guarded")}),

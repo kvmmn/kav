@@ -27,9 +27,9 @@ an inner adapter exception on POST `/results` also returns the
 original result (D-056); GET `/manifest` and GET `/search-space`
 inner adapter exceptions return 503 `host_error` (D-057);
 direct `manifest()` / `search_space()` map 5xx / transport to
-`HostError` (D-058); `HostRunner.attach` maps that `HostError` to
-`False` without inventing a `ProjectManifest` / `SearchSpace`
-(D-059);
+`HostError` (D-058); `HostRunner.attach` maps that `HostError` or
+a constructor `TimeoutError` to `False` without inventing a
+`ProjectManifest` / `SearchSpace` (D-059 / D-060);
 dimensions omitted on both stay unbounded
 on the experiment POST.
 """
@@ -55,15 +55,15 @@ from kav_sdk.tools import make_kav_tools
 
 
 class HostError(RuntimeError):
-    """First-class host/transport failure on docs GETs (D-058 / D-013 / D-059).
+    """First-class host/transport failure on docs GETs (D-058 / D-013 / D-059 / D-060).
 
     GET `/manifest` and GET `/search-space` have no `ExperimentResult`
     envelope. D-057 already maps a server inner exception to 503
     `host_error`. Direct client calls raise this so a caller can
     distinguish a host failure from other HTTP errors without
-    inventing a metric (Law 1). `HostRunner.attach` maps it to
-    `False` rather than inventing a `ProjectManifest` / `SearchSpace`
-    (D-059).
+    inventing a metric (Law 1). `HostRunner.attach` maps it — and a
+    constructor `TimeoutError` — to `False` rather than inventing a
+    `ProjectManifest` / `SearchSpace` (D-059 / D-060).
     """
 
     def __init__(self, message: str, *, code: str = "host_error") -> None:
@@ -159,16 +159,18 @@ class HostRunner:
         `plateau_window` / `digest_cap` / `max_inflight` / `circuit_breaker`
         keep project-local tunables.
 
-        Returns True when both declarations were saved. A `HostError` on
-        either GET is a host failure with no `ProjectManifest` /
-        `SearchSpace` envelope — attach returns False and writes neither
-        (D-059 / Law 1). Direct `manifest()` / `search_space()` still
-        raise `HostError` (D-058). TimeoutError and GET 4xx still raise.
+        Returns True when both declarations were saved. A `HostError` or
+        constructor `TimeoutError` on either GET is a host failure with
+        no `ProjectManifest` / `SearchSpace` envelope — attach returns
+        False and writes neither (D-059 / D-060 / Law 1). Direct
+        `manifest()` / `search_space()` still raise `HostError` (D-058)
+        and still raise `TimeoutError` (constructor timeout is not
+        declared wall time). GET 4xx still raises.
         """
         try:
             declared = self.adapter.manifest()
             space = self.adapter.search_space()
-        except HostError:
+        except (HostError, TimeoutError):
             return False
         self.memory.save_manifest(declared)
         self.memory.save_search_space(space)
