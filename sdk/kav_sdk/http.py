@@ -28,9 +28,12 @@ GET `/search-space` map an inner adapter exception to 503
 `host_error` (D-057 / D-013) instead of an uncaught HTTP 500.
 Direct `manifest()` / `search_space()` map 5xx / transport to
 `HostError` (`code=host_error`) (D-058 / D-013) instead of a
-generic `RuntimeError`. `HostRunner.attach` maps that `HostError`
-or a constructor `TimeoutError` to `False` without inventing a
-`ProjectManifest` / `SearchSpace` (D-059 / D-060 / Law 1).
+generic `RuntimeError`, and constructor `TimeoutError` on those
+GETs to the same `HostError` (D-061 / D-013) — constructor
+timeout is not declared wall time. `HostRunner.attach` maps that
+`HostError` or an in-process constructor `TimeoutError` to
+`False` without inventing a `ProjectManifest` / `SearchSpace`
+(D-059 / D-060 / Law 1).
 Unknown, frozen, or
 out-of-domain changes — and project_id mismatch — raise on the client
 and return 400 on the server. Other 4xx stay `RuntimeError`.
@@ -112,7 +115,7 @@ def _is_http_5xx(exc: RuntimeError) -> bool:
 
 
 def _docs_client_error(exc: BaseException) -> HostError:
-    """Wrap a 5xx / transport exception as HostError (D-058 / D-013)."""
+    """Wrap a 5xx / transport / constructor timeout as HostError (D-058 / D-061)."""
     if isinstance(exc, HostError):
         return exc
     return HostError(str(exc)[:500])
@@ -389,11 +392,16 @@ class HttpHostAdapter:
             conn.close()
 
     def _docs_get(self, path: str, model: type[ProjectManifest] | type[SearchSpace]) -> Any:
-        """GET a docs payload; 5xx / transport is HostError (D-058 / D-013)."""
+        """GET a docs payload; 5xx / transport / constructor timeout is HostError.
+
+        Constructor `TimeoutError` is an `OSError`. Mapping it here (D-061)
+        keeps constructor timeout distinct from declared wall time (D-043):
+        these GETs have no `ExperimentResult` envelope, so KAV raises
+        `HostError` instead of leaking `TimeoutError` or inventing a
+        `status=timeout` result.
+        """
         try:
             return model.model_validate(self._request("GET", path))
-        except TimeoutError:
-            raise
         except SpecValidationError:
             raise
         except RuntimeError as exc:
@@ -404,11 +412,11 @@ class HttpHostAdapter:
             raise _docs_client_error(exc) from exc
 
     def manifest(self) -> ProjectManifest:
-        """GET `/v0.1/manifest`; 5xx / transport raises HostError (D-058)."""
+        """GET `/v0.1/manifest`; 5xx / transport / timeout raises HostError (D-058 / D-061)."""
         return self._docs_get("/v0.1/manifest", ProjectManifest)
 
     def search_space(self) -> SearchSpace:
-        """GET `/v0.1/search-space`; 5xx / transport raises HostError (D-058)."""
+        """GET `/v0.1/search-space`; 5xx / transport / timeout raises HostError (D-058 / D-061)."""
         return self._docs_get("/v0.1/search-space", SearchSpace)
 
     def run_experiment(self, spec: ExperimentSpec) -> ExperimentResult:
@@ -427,17 +435,19 @@ class HttpHostAdapter:
         so HostRunner still ingests a first-class result. The same
         mapping applies to GET `/manifest` and GET `/search-space`
         inside this call (D-054 / D-013) so a 500 host still presents
-        a first-class result before POST.         Direct `manifest()` /
+        a first-class result before POST. Direct `manifest()` /
         `search_space()` raise `HostError` on 5xx / transport
-        (D-058). `HostRunner.attach` maps that `HostError` or a
-        constructor `TimeoutError` to `False` (D-059 / D-060). POST
-        `/results` 5xx / transport
+        (D-058) and on constructor `TimeoutError` (D-061) — that
+        timeout is not declared wall time. `HostRunner.attach` maps
+        that `HostError` or an in-process constructor `TimeoutError`
+        to `False` (D-059 / D-060). POST `/results` 5xx / transport
         returns the original result (D-055). An inner adapter
         exception on POST `/results` also returns the original
         (D-056). GET `/manifest` and GET `/search-space` inner
-        adapter exceptions return 503 `host_error` (D-057). Direct
-        constructor timeout on those GETs still raises `TimeoutError`
-        — it is not declared wall time (D-043). Omitted dimensions still inherit
+        adapter exceptions return 503 `host_error` (D-057). A docs
+        GET timeout inside this call maps to `status=failed` /
+        `error.code=host_error` via `HostError` (D-054 / D-061), not
+        `status=timeout`. Omitted dimensions still inherit
         onto the posted spec (D-044 / D-042). Filled
         `max_wall_time_seconds` is the socket timeout (D-043).
         Dimensions omitted on both stay unbounded — the constructor
@@ -449,8 +459,6 @@ class HttpHostAdapter:
         try:
             manifest = self.manifest()
             space = self.search_space()
-        except TimeoutError:
-            raise
         except SpecValidationError:
             raise
         except HostError as exc:
@@ -505,11 +513,12 @@ class HttpHostAdapter:
         `OSError` / `HTTPException` (other than `TimeoutError`) must not
         drop a completed measurement. Direct `manifest()` /
         `search_space()` raise `HostError` on 5xx / transport
-        (D-058). `HostRunner.attach` maps that `HostError` or a
+        (D-058) and on constructor `TimeoutError` (D-061).
+        `HostRunner.attach` maps that `HostError` or an in-process
         constructor `TimeoutError` to `False` (D-059 / D-060). GET
-        docs inner exceptions return 503 `host_error` (D-057). Direct
-        constructor timeout still raises `TimeoutError`. 4xx stays
-        `RuntimeError`.
+        docs inner exceptions return 503 `host_error` (D-057). POST
+        `/results` constructor timeout still raises `TimeoutError`.
+        4xx stays `RuntimeError`.
         """
         try:
             return ExperimentResult.model_validate(

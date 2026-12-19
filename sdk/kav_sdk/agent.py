@@ -66,9 +66,10 @@ YOUR LOOP:
   original result (D-056). GET /manifest and GET /search-space
   inner adapter exceptions return 503 host_error (D-057).   Direct
   manifest() / search_space() map 5xx / transport to HostError
-  (D-058). HostRunner.attach maps that HostError or a constructor
-  TimeoutError to False without inventing a ProjectManifest /
-  SearchSpace (D-059 / D-060).
+  (D-058) and constructor TimeoutError to the same HostError
+  (D-061). HostRunner.attach maps that HostError or an in-process
+  constructor TimeoutError to False without inventing a
+  ProjectManifest / SearchSpace (D-059 / D-060).
 - After results arrive (ingest_result by the runner), failed/timeout/rejected
   already have an `inconclusive` finding (D-040). If the host reported
   cost_actual above the spec budget (else the manifest ceiling; after

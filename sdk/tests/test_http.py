@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-060)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-061)."""
 import time
 
 import pytest
@@ -1360,7 +1360,7 @@ def test_host_runner_attach_docs_4xx_stays_runtime_error(mem):
         runner.close()
 
 
-def test_http_client_direct_get_docs_timeout_stays_timeout_error():
+def test_http_client_direct_get_docs_timeout_is_host_error():
     inner = SimulatedHost(manifest(), space(), true_metric)
     with AdapterServer(inner) as srv:
         remote = HttpHostAdapter(srv.base_url)
@@ -1372,11 +1372,13 @@ def test_http_client_direct_get_docs_timeout_stays_timeout_error():
             return orig(method, path, body, **kwargs)
 
         remote._request = timed_out
-        with pytest.raises(TimeoutError, match="docs GET timed out"):
+        with pytest.raises(HostError, match="docs GET timed out") as caught:
             remote.manifest()
+        assert caught.value.code == "host_error"
+        assert not isinstance(caught.value, TimeoutError)
 
 
-def test_http_client_run_docs_timeout_stays_timeout_error():
+def test_http_client_direct_get_search_space_timeout_is_host_error():
     inner = SimulatedHost(manifest(), space(), true_metric)
     with AdapterServer(inner) as srv:
         remote = HttpHostAdapter(srv.base_url)
@@ -1388,8 +1390,72 @@ def test_http_client_run_docs_timeout_stays_timeout_error():
             return orig(method, path, body, **kwargs)
 
         remote._request = timed_out
-        with pytest.raises(TimeoutError, match="docs GET timed out"):
-            remote.run_experiment(spec("exp-http160"))
+        with pytest.raises(HostError, match="docs GET timed out") as caught:
+            remote.search_space()
+        assert caught.value.code == "host_error"
+
+
+def test_http_client_run_docs_timeout_is_failed_host_error():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        orig = remote._request
+
+        def timed_out(method, path, body=None, **kwargs):
+            if method == "GET" and path == "/v0.1/search-space":
+                raise TimeoutError("docs GET timed out")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = timed_out
+        result = remote.run_experiment(spec("exp-http160"))
+        assert result.status.value == "failed"
+        assert result.error is not None
+        assert result.error.code == "host_error"
+        assert "docs GET timed out" in result.error.message
+
+
+def test_http_client_run_docs_timeout_is_not_wall_time():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        orig = remote._request
+
+        def timed_out(method, path, body=None, **kwargs):
+            if method == "GET" and path == "/v0.1/manifest":
+                raise TimeoutError("docs GET timed out")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = timed_out
+        result = remote.run_experiment(spec("exp-http161"))
+        assert result.status.value == "failed"
+        assert result.error is not None
+        assert result.error.code != "wall_time_exceeded"
+
+
+def test_host_runner_http_docs_timeout_is_ingested(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        runner = HostRunner(mem, HttpHostAdapter(srv.base_url))
+        runner.attach()
+        runner.close()
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        orig = remote._request
+
+        def timed_out(method, path, body=None, **kwargs):
+            if method == "GET" and path == "/v0.1/manifest":
+                raise TimeoutError("docs GET timed out")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = timed_out
+        runner = HostRunner(mem, remote)
+        tools = {t.__name__: t for t in make_kav_tools(mem)}
+        tools["issue_spec"](spec("exp-http162").model_dump_json())
+        assert runner.drain_pending() == 1
+        row = mem.get_experiment("exp-http162")
+        assert row["status"] == "failed"
+        assert mem.pending_specs() == []
+        runner.close()
 
 
 def test_host_runner_attach_docs_timeout_returns_false(mem):

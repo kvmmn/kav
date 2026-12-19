@@ -59,9 +59,10 @@ rich-digest off-desk row cap; omitted keeps the local value (default 30).
   GET `/manifest` and GET `/search-space` inner adapter exceptions
   return 503 `host_error` (D-057) instead of an uncaught HTTP 500;
   direct `manifest()` / `search_space()` map 5xx / transport to
-  `HostError` (`code=host_error`) (D-058); `HostRunner.attach`
-  maps that `HostError` or a constructor `TimeoutError` to `False`
-  without inventing a `ProjectManifest` / `SearchSpace`
+  `HostError` (`code=host_error`) (D-058) and constructor
+  `TimeoutError` to the same `HostError` (D-061); `HostRunner.attach`
+  maps that `HostError` or an in-process constructor `TimeoutError`
+  to `False` without inventing a `ProjectManifest` / `SearchSpace`
   (D-059 / D-060); dimensions
   omitted on both stay unbounded on that call
   (constructor timeout still applies to manifest / search-space /

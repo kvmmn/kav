@@ -27,8 +27,9 @@ an inner adapter exception on POST `/results` also returns the
 original result (D-056); GET `/manifest` and GET `/search-space`
 inner adapter exceptions return 503 `host_error` (D-057);
 direct `manifest()` / `search_space()` map 5xx / transport to
-`HostError` (D-058); `HostRunner.attach` maps that `HostError` or
-a constructor `TimeoutError` to `False` without inventing a
+`HostError` (D-058) and constructor `TimeoutError` to the same
+`HostError` (D-061); `HostRunner.attach` maps that `HostError` or
+an in-process constructor `TimeoutError` to `False` without inventing a
 `ProjectManifest` / `SearchSpace` (D-059 / D-060);
 dimensions omitted on both stay unbounded
 on the experiment POST.
@@ -55,13 +56,14 @@ from kav_sdk.tools import make_kav_tools
 
 
 class HostError(RuntimeError):
-    """First-class host/transport failure on docs GETs (D-058 / D-013 / D-059 / D-060).
+    """First-class host/transport failure on docs GETs (D-058 / D-061 / D-013).
 
     GET `/manifest` and GET `/search-space` have no `ExperimentResult`
     envelope. D-057 already maps a server inner exception to 503
     `host_error`. Direct client calls raise this so a caller can
-    distinguish a host failure from other HTTP errors without
-    inventing a metric (Law 1). `HostRunner.attach` maps it — and a
+    distinguish a host failure — including constructor timeout
+    (D-061) — from other HTTP errors without inventing a metric
+    (Law 1). `HostRunner.attach` maps it — and an in-process
     constructor `TimeoutError` — to `False` rather than inventing a
     `ProjectManifest` / `SearchSpace` (D-059 / D-060).
     """
@@ -162,10 +164,11 @@ class HostRunner:
         Returns True when both declarations were saved. A `HostError` or
         constructor `TimeoutError` on either GET is a host failure with
         no `ProjectManifest` / `SearchSpace` envelope — attach returns
-        False and writes neither (D-059 / D-060 / Law 1). Direct
-        `manifest()` / `search_space()` still raise `HostError` (D-058)
-        and still raise `TimeoutError` (constructor timeout is not
-        declared wall time). GET 4xx still raises.
+        False and writes neither (D-059 / D-060 / Law 1). HTTP
+        `manifest()` / `search_space()` raise `HostError` on 5xx /
+        transport (D-058) and on constructor `TimeoutError` (D-061);
+        constructor timeout is not declared wall time. In-process
+        adapters may still raise `TimeoutError`. GET 4xx still raises.
         """
         try:
             declared = self.adapter.manifest()
