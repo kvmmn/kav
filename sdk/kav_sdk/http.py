@@ -21,9 +21,11 @@ GET `/search-space` inside `run_experiment` (D-054 / D-013), so a
 non-KAV 500 host still presents a first-class `ExperimentResult` to
 HostRunner before the POST is sent. POST `/results` 5xx /
 transport returns the original result (D-055 / Law 1) so
-HostRunner still ingests after a completed run. An inner adapter
-exception on POST `/results` also returns the original result
-(D-056 / Law 1) instead of HTTP 500. GET `/manifest` and
+HostRunner still ingests after a completed run, and constructor
+`TimeoutError` on that POST returns the original too (D-062 /
+Law 1) — constructor timeout is not declared wall time. An inner
+adapter exception on POST `/results` also returns the original
+result (D-056 / Law 1) instead of HTTP 500. GET `/manifest` and
 GET `/search-space` map an inner adapter exception to 503
 `host_error` (D-057 / D-013) instead of an uncaught HTTP 500.
 Direct `manifest()` / `search_space()` map 5xx / transport to
@@ -441,13 +443,15 @@ class HttpHostAdapter:
         timeout is not declared wall time. `HostRunner.attach` maps
         that `HostError` or an in-process constructor `TimeoutError`
         to `False` (D-059 / D-060). POST `/results` 5xx / transport
-        returns the original result (D-055). An inner adapter
-        exception on POST `/results` also returns the original
-        (D-056). GET `/manifest` and GET `/search-space` inner
-        adapter exceptions return 503 `host_error` (D-057). A docs
-        GET timeout inside this call maps to `status=failed` /
-        `error.code=host_error` via `HostError` (D-054 / D-061), not
-        `status=timeout`. Omitted dimensions still inherit
+        returns the original result (D-055); constructor
+        `TimeoutError` on that POST also returns the original
+        (D-062). An inner adapter exception on POST `/results` also
+        returns the original (D-056). GET `/manifest` and
+        GET `/search-space` inner adapter exceptions return 503
+        `host_error` (D-057). A docs GET timeout inside this call
+        maps to `status=failed` / `error.code=host_error` via
+        `HostError` (D-054 / D-061), not `status=timeout`. Omitted
+        dimensions still inherit
         onto the posted spec (D-044 / D-042). Filled
         `max_wall_time_seconds` is the socket timeout (D-043).
         Dimensions omitted on both stay unbounded — the constructor
@@ -507,17 +511,18 @@ class HttpHostAdapter:
             return _failed_host_result(spec, exc)
 
     def report_result(self, result: ExperimentResult) -> ExperimentResult:
-        """POST the result; 5xx / transport returns the original (D-055 / Law 1).
+        """POST the result; 5xx / transport / timeout returns original (D-055 / D-062).
 
-        HostRunner always calls this after `run_experiment`. A 5xx or
-        `OSError` / `HTTPException` (other than `TimeoutError`) must not
-        drop a completed measurement. Direct `manifest()` /
+        HostRunner always calls this after `run_experiment`. A 5xx,
+        `OSError` / `HTTPException`, or constructor `TimeoutError`
+        must not drop a completed measurement (Law 1). Constructor
+        timeout is not declared wall time (D-043) — KAV does not
+        rewrite the metric as `status=timeout`. Direct `manifest()` /
         `search_space()` raise `HostError` on 5xx / transport
         (D-058) and on constructor `TimeoutError` (D-061).
         `HostRunner.attach` maps that `HostError` or an in-process
         constructor `TimeoutError` to `False` (D-059 / D-060). GET
-        docs inner exceptions return 503 `host_error` (D-057). POST
-        `/results` constructor timeout still raises `TimeoutError`.
+        docs inner exceptions return 503 `host_error` (D-057).
         4xx stays `RuntimeError`.
         """
         try:
@@ -527,7 +532,7 @@ class HttpHostAdapter:
                 )
             )
         except TimeoutError:
-            raise
+            return result
         except SpecValidationError:
             raise
         except RuntimeError as exc:

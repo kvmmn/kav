@@ -61,9 +61,10 @@ YOUR LOOP:
   The HTTP client maps a 5xx or transport error on that POST to
   the same failed result (D-053), the same mapping on GET
   /manifest and GET /search-space inside run_experiment (D-054),
-  and POST /results 5xx / transport to the original result (D-055).
-  An inner adapter exception on POST /results also returns the
-  original result (D-056). GET /manifest and GET /search-space
+  and POST /results 5xx / transport to the original result (D-055);
+  constructor TimeoutError on that POST also returns the original
+  (D-062). An inner adapter exception on POST /results also returns
+  the original result (D-056). GET /manifest and GET /search-space
   inner adapter exceptions return 503 host_error (D-057).   Direct
   manifest() / search_space() map 5xx / transport to HostError
   (D-058) and constructor TimeoutError to the same HostError

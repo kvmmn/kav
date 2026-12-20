@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-061)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-062)."""
 import time
 
 import pytest
@@ -999,6 +999,69 @@ def test_http_client_report_transport_error_returns_original():
         echoed = remote.report_result(completed)
         assert echoed.status.value == "completed"
         assert echoed.experiment_id == completed.experiment_id
+
+
+def test_http_client_report_timeout_returns_original():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        completed = remote.run_experiment(spec("exp-http170"))
+        orig = remote._request
+
+        def timed_out(method, path, body=None, **kwargs):
+            if method == "POST" and path == "/v0.1/results":
+                raise TimeoutError("results POST timed out")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = timed_out
+        echoed = remote.report_result(completed)
+        assert echoed.experiment_id == completed.experiment_id
+        assert echoed.status.value == "completed"
+        assert echoed.evidence.metric_value == completed.evidence.metric_value
+
+
+def test_http_client_report_timeout_does_not_rewrite_status():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        completed = remote.run_experiment(spec("exp-http171"))
+        orig = remote._request
+
+        def timed_out(method, path, body=None, **kwargs):
+            if method == "POST" and path == "/v0.1/results":
+                raise TimeoutError("results POST timed out")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = timed_out
+        echoed = remote.report_result(completed)
+        assert echoed.status.value != "timeout"
+        assert echoed.status.value != "failed"
+        if echoed.error is not None:
+            assert echoed.error.code != "wall_time_exceeded"
+            assert echoed.error.code != "host_error"
+
+
+def test_host_runner_http_report_timeout_is_ingested(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    with AdapterServer(inner) as srv:
+        remote = HttpHostAdapter(srv.base_url)
+        runner = HostRunner(mem, remote)
+        runner.attach()
+        orig = remote._request
+
+        def timed_out(method, path, body=None, **kwargs):
+            if method == "POST" and path == "/v0.1/results":
+                raise TimeoutError("results POST timed out")
+            return orig(method, path, body, **kwargs)
+
+        remote._request = timed_out
+        tools = {t.__name__: t for t in make_kav_tools(mem)}
+        tools["issue_spec"](spec("exp-http172").model_dump_json())
+        assert runner.drain_pending() == 1
+        row = mem.get_experiment("exp-http172")
+        assert row["status"] == "completed"
+        assert mem.pending_specs() == []
+        runner.close()
 
 
 def test_http_client_report_4xx_stays_runtime_error():

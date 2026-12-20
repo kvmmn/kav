@@ -22,14 +22,16 @@ result (D-052) before waiting on the inner adapter; the HTTP
 client maps a 5xx or transport error on that POST to the same
 failed grain (D-053), the same mapping on GET `/manifest`
 and GET `/search-space` inside `run_experiment` (D-054), and
-POST `/results` 5xx / transport to the original result (D-055);
-an inner adapter exception on POST `/results` also returns the
-original result (D-056); GET `/manifest` and GET `/search-space`
-inner adapter exceptions return 503 `host_error` (D-057);
-direct `manifest()` / `search_space()` map 5xx / transport to
-`HostError` (D-058) and constructor `TimeoutError` to the same
-`HostError` (D-061); `HostRunner.attach` maps that `HostError` or
-an in-process constructor `TimeoutError` to `False` without inventing a
+POST `/results` 5xx / transport to the original result (D-055)
+and constructor `TimeoutError` on that POST to the original too
+(D-062); an inner adapter exception on POST `/results` also
+returns the original result (D-056); GET `/manifest` and
+GET `/search-space` inner adapter exceptions return 503
+`host_error` (D-057); direct `manifest()` / `search_space()` map
+5xx / transport to `HostError` (D-058) and constructor
+`TimeoutError` to the same `HostError` (D-061);
+`HostRunner.attach` maps that `HostError` or an in-process
+constructor `TimeoutError` to `False` without inventing a
 `ProjectManifest` / `SearchSpace` (D-059 / D-060);
 dimensions omitted on both stay unbounded
 on the experiment POST.
