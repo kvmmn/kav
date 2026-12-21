@@ -1,4 +1,4 @@
-"""Tests for Host Adapter v0.1 (D-025) and event-driven dispatch (D-030 / D-039)."""
+"""Tests for Host Adapter v0.1 (D-025) and event-driven dispatch (D-030 / D-039 / D-063)."""
 import threading
 import time
 
@@ -156,6 +156,75 @@ def test_direct_docs_timeout_still_raises():
         host.manifest()
     with pytest.raises(TimeoutError, match="docs GET timed out"):
         host.search_space()
+
+
+class _TimeoutReport:
+    """In-process adapter whose report_result raises TimeoutError (D-063)."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def manifest(self):
+        return self._inner.manifest()
+
+    def search_space(self):
+        return self._inner.search_space()
+
+    def run_experiment(self, spec):
+        return self._inner.run_experiment(spec)
+
+    def report_result(self, result):
+        raise TimeoutError("results report timed out")
+
+
+def test_host_runner_report_timeout_is_ingested(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, _TimeoutReport(inner))
+    runner.attach()
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    tools["issue_spec"](spec("exp-ada180").model_dump_json())
+    assert runner.drain_pending() == 1
+    row = mem.get_experiment("exp-ada180")
+    assert row["status"] == "completed"
+    assert row["metric_value"] == pytest.approx(true_metric({"lr": 0.02}))
+    assert mem.pending_specs() == []
+    runner.close()
+
+
+def test_host_runner_report_timeout_does_not_rewrite_status(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, _TimeoutReport(inner))
+    runner.attach()
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    tools["issue_spec"](spec("exp-ada181").model_dump_json())
+    assert runner.drain_pending() == 1
+    row = mem.get_experiment("exp-ada181")
+    assert row["status"] != "timeout"
+    assert row["status"] != "failed"
+    runner.close()
+
+
+def test_direct_report_timeout_still_raises():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    host = _TimeoutReport(inner)
+    completed = host.run_experiment(spec("exp-ada182"))
+    with pytest.raises(TimeoutError, match="results report timed out"):
+        host.report_result(completed)
+
+
+def test_host_runner_report_runtime_error_still_raises(mem):
+    class BoomReport(_TimeoutReport):
+        def report_result(self, result):
+            raise RuntimeError("results host 404")
+
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, BoomReport(inner))
+    runner.attach()
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    tools["issue_spec"](spec("exp-ada183").model_dump_json())
+    with pytest.raises(RuntimeError, match="results host 404"):
+        runner.drain_pending()
+    runner.close()
 
 
 def test_attach_seeds_auto_guarded_from_manifest(mem):

@@ -24,7 +24,9 @@ failed grain (D-053), the same mapping on GET `/manifest`
 and GET `/search-space` inside `run_experiment` (D-054), and
 POST `/results` 5xx / transport to the original result (D-055)
 and constructor `TimeoutError` on that POST to the original too
-(D-062); an inner adapter exception on POST `/results` also
+(D-062); in-process `HostRunner.report_result` constructor
+`TimeoutError` also returns the original (D-063); an inner
+adapter exception on POST `/results` also
 returns the original result (D-056); GET `/manifest` and
 GET `/search-space` inner adapter exceptions return 503
 `host_error` (D-057); direct `manifest()` / `search_space()` map
@@ -305,11 +307,25 @@ class HostRunner:
         )
 
     def _invoke_host(self, spec: ExperimentSpec) -> ExperimentResult:
+        """Run then report; constructor timeout on report keeps the original (D-063).
+
+        HostRunner always calls `report_result` after `run_experiment`.
+        Constructor timeout is not declared wall time (D-043) — KAV
+        does not rewrite a completed metric as `status=timeout` or
+        `host_error` (Law 1). HTTP `report_result` already returns
+        the original on constructor `TimeoutError` (D-062). Direct
+        in-process `report_result()` still raises. Other exceptions
+        still raise. Completing reports still return the reported
+        result.
+        """
         manifest = self.memory.get_manifest()
         if manifest is not None:
             spec = inherit_spec_budget(spec, manifest)
         raw = self.adapter.run_experiment(spec)
-        return self.adapter.report_result(raw)
+        try:
+            return self.adapter.report_result(raw)
+        except TimeoutError:
+            return raw
 
     def _wall_seconds(self, spec: ExperimentSpec) -> int | None:
         if spec.budget.max_wall_time_seconds is not None:
