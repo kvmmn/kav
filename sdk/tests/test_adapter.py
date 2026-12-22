@@ -1,4 +1,4 @@
-"""Tests for Host Adapter v0.1 (D-025) and event-driven dispatch (D-030 / D-039 / D-063)."""
+"""Tests for Host Adapter v0.1 (D-025) and event-driven dispatch (D-030 / D-039 / D-063 / D-064)."""
 import threading
 import time
 
@@ -225,6 +225,61 @@ def test_host_runner_report_runtime_error_still_raises(mem):
     with pytest.raises(RuntimeError, match="results host 404"):
         runner.drain_pending()
     runner.close()
+
+
+class _HostErrorReport:
+    """In-process adapter whose report_result raises HostError (D-064)."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def manifest(self):
+        return self._inner.manifest()
+
+    def search_space(self):
+        return self._inner.search_space()
+
+    def run_experiment(self, spec):
+        return self._inner.run_experiment(spec)
+
+    def report_result(self, result):
+        raise HostError("results host down", code="host_error")
+
+
+def test_host_runner_report_host_error_is_ingested(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, _HostErrorReport(inner))
+    runner.attach()
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    tools["issue_spec"](spec("exp-ada184").model_dump_json())
+    assert runner.drain_pending() == 1
+    row = mem.get_experiment("exp-ada184")
+    assert row["status"] == "completed"
+    assert row["metric_value"] == pytest.approx(true_metric({"lr": 0.02}))
+    assert mem.pending_specs() == []
+    runner.close()
+
+
+def test_host_runner_report_host_error_does_not_rewrite_status(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, _HostErrorReport(inner))
+    runner.attach()
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    tools["issue_spec"](spec("exp-ada185").model_dump_json())
+    assert runner.drain_pending() == 1
+    row = mem.get_experiment("exp-ada185")
+    assert row["status"] != "timeout"
+    assert row["status"] != "failed"
+    runner.close()
+
+
+def test_direct_report_host_error_still_raises():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    host = _HostErrorReport(inner)
+    completed = host.run_experiment(spec("exp-ada186"))
+    with pytest.raises(HostError, match="results host down") as caught:
+        host.report_result(completed)
+    assert caught.value.code == "host_error"
 
 
 def test_attach_seeds_auto_guarded_from_manifest(mem):

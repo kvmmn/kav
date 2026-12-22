@@ -64,7 +64,8 @@ YOUR LOOP:
   and POST /results 5xx / transport to the original result (D-055);
   constructor TimeoutError on that POST also returns the original
   (D-062). In-process HostRunner report_result constructor
-  TimeoutError also returns the original (D-063). An inner
+  TimeoutError also returns the original (D-063); in-process
+  HostError on that call does too (D-064). An inner
   adapter exception on POST /results also returns
   the original result (D-056). GET /manifest and GET /search-space
   inner adapter exceptions return 503 host_error (D-057).   Direct

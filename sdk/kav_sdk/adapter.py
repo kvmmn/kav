@@ -25,7 +25,8 @@ and GET `/search-space` inside `run_experiment` (D-054), and
 POST `/results` 5xx / transport to the original result (D-055)
 and constructor `TimeoutError` on that POST to the original too
 (D-062); in-process `HostRunner.report_result` constructor
-`TimeoutError` also returns the original (D-063); an inner
+`TimeoutError` also returns the original (D-063) and
+in-process `HostError` on that call does too (D-064); an inner
 adapter exception on POST `/results` also
 returns the original result (D-056); GET `/manifest` and
 GET `/search-space` inner adapter exceptions return 503
@@ -60,7 +61,7 @@ from kav_sdk.tools import make_kav_tools
 
 
 class HostError(RuntimeError):
-    """First-class host/transport failure on docs GETs (D-058 / D-061 / D-013).
+    """First-class host/transport failure (D-058 / D-061 / D-064 / D-013).
 
     GET `/manifest` and GET `/search-space` have no `ExperimentResult`
     envelope. D-057 already maps a server inner exception to 503
@@ -69,7 +70,11 @@ class HostError(RuntimeError):
     (D-061) — from other HTTP errors without inventing a metric
     (Law 1). `HostRunner.attach` maps it — and an in-process
     constructor `TimeoutError` — to `False` rather than inventing a
-    `ProjectManifest` / `SearchSpace` (D-059 / D-060).
+    `ProjectManifest` / `SearchSpace` (D-059 / D-060). In-process
+    `HostRunner` maps `report_result` `HostError` to the original
+    `ExperimentResult` (D-064 / Law 1) so a completing measurement
+    is not rewritten as `host_error`. Direct `report_result()` still
+    raises. Other `RuntimeError` (4xx analog) still raises.
     """
 
     def __init__(self, message: str, *, code: str = "host_error") -> None:
@@ -307,16 +312,18 @@ class HostRunner:
         )
 
     def _invoke_host(self, spec: ExperimentSpec) -> ExperimentResult:
-        """Run then report; constructor timeout on report keeps the original (D-063).
+        """Run then report; timeout or HostError on report keeps the original.
 
         HostRunner always calls `report_result` after `run_experiment`.
         Constructor timeout is not declared wall time (D-043) — KAV
         does not rewrite a completed metric as `status=timeout` or
         `host_error` (Law 1). HTTP `report_result` already returns
-        the original on constructor `TimeoutError` (D-062). Direct
-        in-process `report_result()` still raises. Other exceptions
-        still raise. Completing reports still return the reported
-        result.
+        the original on constructor `TimeoutError` (D-062) and on
+        5xx / transport (D-055). In-process constructor `TimeoutError`
+        returns the original (D-063); in-process `HostError` does too
+        (D-064). Direct in-process `report_result()` still raises.
+        Other `RuntimeError` (4xx analog) still raises. Completing
+        reports still return the reported result.
         """
         manifest = self.memory.get_manifest()
         if manifest is not None:
@@ -325,6 +332,8 @@ class HostRunner:
         try:
             return self.adapter.report_result(raw)
         except TimeoutError:
+            return raw
+        except HostError:
             return raw
 
     def _wall_seconds(self, spec: ExperimentSpec) -> int | None:
