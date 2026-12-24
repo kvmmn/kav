@@ -1,4 +1,4 @@
-"""Tests for Host Adapter v0.1 (D-025) and event-driven dispatch (D-030 / D-039 / D-063 / D-064 / D-065)."""
+"""Tests for Host Adapter v0.1 (D-025) and event-driven dispatch (D-030 / D-039 / D-063 / D-064 / D-065 / D-066)."""
 import threading
 import time
 
@@ -266,17 +266,71 @@ def test_direct_report_runtime_error_still_raises():
         host.report_result(completed)
 
 
-def test_host_runner_report_value_error_still_raises(mem):
-    class BoomValue(_RuntimeErrorReport):
-        def report_result(self, result):
-            raise ValueError("results host rejected payload")
+class _ValueErrorReport:
+    """In-process adapter whose report_result raises ValueError (D-066)."""
 
+    def __init__(self, inner):
+        self._inner = inner
+
+    def manifest(self):
+        return self._inner.manifest()
+
+    def search_space(self):
+        return self._inner.search_space()
+
+    def run_experiment(self, spec):
+        return self._inner.run_experiment(spec)
+
+    def report_result(self, result):
+        raise ValueError("results host rejected payload")
+
+
+def test_host_runner_report_value_error_is_ingested(mem):
     inner = SimulatedHost(manifest(), space(), true_metric)
-    runner = HostRunner(mem, BoomValue(inner))
+    runner = HostRunner(mem, _ValueErrorReport(inner))
     runner.attach()
     tools = {t.__name__: t for t in make_kav_tools(mem)}
     tools["issue_spec"](spec("exp-ada189").model_dump_json())
+    assert runner.drain_pending() == 1
+    row = mem.get_experiment("exp-ada189")
+    assert row["status"] == "completed"
+    assert row["metric_value"] == pytest.approx(true_metric({"lr": 0.02}))
+    assert mem.pending_specs() == []
+    runner.close()
+
+
+def test_host_runner_report_value_error_does_not_rewrite_status(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, _ValueErrorReport(inner))
+    runner.attach()
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    tools["issue_spec"](spec("exp-ada190").model_dump_json())
+    assert runner.drain_pending() == 1
+    row = mem.get_experiment("exp-ada190")
+    assert row["status"] != "timeout"
+    assert row["status"] != "failed"
+    runner.close()
+
+
+def test_direct_report_value_error_still_raises():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    host = _ValueErrorReport(inner)
+    completed = host.run_experiment(spec("exp-ada191"))
     with pytest.raises(ValueError, match="results host rejected payload"):
+        host.report_result(completed)
+
+
+def test_host_runner_report_type_error_still_raises(mem):
+    class BoomType(_ValueErrorReport):
+        def report_result(self, result):
+            raise TypeError("results host type mismatch")
+
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, BoomType(inner))
+    runner.attach()
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    tools["issue_spec"](spec("exp-ada192").model_dump_json())
+    with pytest.raises(TypeError, match="results host type mismatch"):
         runner.drain_pending()
     runner.close()
 

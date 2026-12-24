@@ -26,8 +26,9 @@ HostRunner still ingests after a completed run, and constructor
 Law 1) — constructor timeout is not declared wall time.
 In-process `HostRunner` maps the same constructor timeout on
 `report_result` to the original (D-063 / Law 1), in-process
-`HostError` on that call does too (D-064 / Law 1), and
-in-process `RuntimeError` (4xx analog) does too (D-065 / Law 1). An inner
+`HostError` on that call does too (D-064 / Law 1),
+in-process `RuntimeError` (4xx analog) does too (D-065 / Law 1),
+and in-process `ValueError` does too (D-066 / Law 1). An inner
 adapter exception on POST `/results` also returns the original
 result (D-056 / Law 1) instead of HTTP 500. GET `/manifest` and
 GET `/search-space` map an inner adapter exception to 503
@@ -451,8 +452,9 @@ class HttpHostAdapter:
         `TimeoutError` on that POST also returns the original
         (D-062). In-process `HostRunner` maps the same constructor
         timeout on `report_result` to the original (D-063),
-        in-process `HostError` on that call does too (D-064), and
-        in-process `RuntimeError` (4xx analog) does too (D-065). An inner
+        in-process `HostError` on that call does too (D-064),
+        in-process `RuntimeError` (4xx analog) does too (D-065),
+        and in-process `ValueError` does too (D-066). An inner
         adapter exception on POST `/results` also
         returns the original (D-056). GET `/manifest` and
         GET `/search-space` inner adapter exceptions return 503
@@ -519,7 +521,7 @@ class HttpHostAdapter:
             return _failed_host_result(spec, exc)
 
     def report_result(self, result: ExperimentResult) -> ExperimentResult:
-        """POST the result; 5xx / transport / timeout returns original (D-055 / D-062 / D-063 / D-064 / D-065).
+        """POST the result; 5xx / transport / timeout returns original (D-055 / D-062 / D-063 / D-064 / D-065 / D-066).
 
         HostRunner always calls this after `run_experiment`. A 5xx,
         `OSError` / `HTTPException`, or constructor `TimeoutError`
