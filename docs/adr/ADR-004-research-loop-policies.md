@@ -58,8 +58,9 @@ rich-digest off-desk row cap; omitted keeps the local value (default 30).
   (D-062); in-process `HostRunner` maps the same constructor timeout
   on `report_result` to the original (D-063), in-process
   `HostError` on that call does too (D-064), in-process
-  `RuntimeError` (4xx analog) does too (D-065), and in-process
-  `ValueError` does too (D-066); an inner adapter
+  `RuntimeError` (4xx analog) does too (D-065), in-process
+  `ValueError` does too (D-066), and in-process
+  `TypeError` does too (D-067); an inner adapter
   exception on POST `/results` also returns
   the original result (D-056) instead of HTTP 500;
   GET `/manifest` and GET `/search-space` inner adapter exceptions

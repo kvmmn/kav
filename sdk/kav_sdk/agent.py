@@ -67,7 +67,8 @@ YOUR LOOP:
   TimeoutError also returns the original (D-063); in-process
   HostError on that call does too (D-064); in-process
   RuntimeError (4xx analog) does too (D-065); in-process
-  ValueError does too (D-066). An inner
+  ValueError does too (D-066); in-process
+  TypeError does too (D-067). An inner
   adapter exception on POST /results also returns
   the original result (D-056). GET /manifest and GET /search-space
   inner adapter exceptions return 503 host_error (D-057).   Direct
