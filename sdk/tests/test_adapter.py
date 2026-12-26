@@ -1,4 +1,4 @@
-"""Tests for Host Adapter v0.1 (D-025) and event-driven dispatch (D-030 / D-039 / D-063 / D-064 / D-065 / D-066 / D-067)."""
+"""Tests for Host Adapter v0.1 (D-025) and event-driven dispatch (D-030 / D-039 / D-063 / D-064 / D-065 / D-066 / D-067 / D-068)."""
 import threading
 import time
 
@@ -374,17 +374,71 @@ def test_direct_report_type_error_still_raises():
         host.report_result(completed)
 
 
-def test_host_runner_report_os_error_still_raises(mem):
-    class BoomOS(_TypeErrorReport):
-        def report_result(self, result):
-            raise OSError("results host connection reset")
+class _OSErrorReport:
+    """In-process adapter whose report_result raises OSError (D-068)."""
 
+    def __init__(self, inner):
+        self._inner = inner
+
+    def manifest(self):
+        return self._inner.manifest()
+
+    def search_space(self):
+        return self._inner.search_space()
+
+    def run_experiment(self, spec):
+        return self._inner.run_experiment(spec)
+
+    def report_result(self, result):
+        raise OSError("results host connection reset")
+
+
+def test_host_runner_report_os_error_is_ingested(mem):
     inner = SimulatedHost(manifest(), space(), true_metric)
-    runner = HostRunner(mem, BoomOS(inner))
+    runner = HostRunner(mem, _OSErrorReport(inner))
     runner.attach()
     tools = {t.__name__: t for t in make_kav_tools(mem)}
     tools["issue_spec"](spec("exp-ada195").model_dump_json())
+    assert runner.drain_pending() == 1
+    row = mem.get_experiment("exp-ada195")
+    assert row["status"] == "completed"
+    assert row["metric_value"] == pytest.approx(true_metric({"lr": 0.02}))
+    assert mem.pending_specs() == []
+    runner.close()
+
+
+def test_host_runner_report_os_error_does_not_rewrite_status(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, _OSErrorReport(inner))
+    runner.attach()
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    tools["issue_spec"](spec("exp-ada196").model_dump_json())
+    assert runner.drain_pending() == 1
+    row = mem.get_experiment("exp-ada196")
+    assert row["status"] != "timeout"
+    assert row["status"] != "failed"
+    runner.close()
+
+
+def test_direct_report_os_error_still_raises():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    host = _OSErrorReport(inner)
+    completed = host.run_experiment(spec("exp-ada197"))
     with pytest.raises(OSError, match="results host connection reset"):
+        host.report_result(completed)
+
+
+def test_host_runner_report_attribute_error_still_raises(mem):
+    class BoomAttr(_OSErrorReport):
+        def report_result(self, result):
+            raise AttributeError("results host missing handler")
+
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, BoomAttr(inner))
+    runner.attach()
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    tools["issue_spec"](spec("exp-ada198").model_dump_json())
+    with pytest.raises(AttributeError, match="results host missing handler"):
         runner.drain_pending()
     runner.close()
 

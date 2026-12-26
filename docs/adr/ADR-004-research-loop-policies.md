@@ -60,7 +60,8 @@ rich-digest off-desk row cap; omitted keeps the local value (default 30).
   `HostError` on that call does too (D-064), in-process
   `RuntimeError` (4xx analog) does too (D-065), in-process
   `ValueError` does too (D-066), and in-process
-  `TypeError` does too (D-067); an inner adapter
+  `TypeError` does too (D-067), and in-process
+  `OSError` does too (D-068); an inner adapter
   exception on POST `/results` also returns
   the original result (D-056) instead of HTTP 500;
   GET `/manifest` and GET `/search-space` inner adapter exceptions
