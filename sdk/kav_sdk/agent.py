@@ -69,7 +69,8 @@ YOUR LOOP:
   RuntimeError (4xx analog) does too (D-065); in-process
   ValueError does too (D-066); in-process
   TypeError does too (D-067); in-process
-  OSError does too (D-068). An inner
+  OSError does too (D-068); in-process
+  AttributeError does too (D-069). An inner
   adapter exception on POST /results also returns
   the original result (D-056). GET /manifest and GET /search-space
   inner adapter exceptions return 503 host_error (D-057).   Direct

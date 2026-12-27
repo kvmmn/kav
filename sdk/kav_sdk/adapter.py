@@ -30,7 +30,8 @@ in-process `HostError` on that call does too (D-064), and
 in-process `RuntimeError` (4xx analog) does too (D-065),
 and in-process `ValueError` does too (D-066),
 and in-process `TypeError` does too (D-067),
-and in-process `OSError` does too (D-068); an inner
+and in-process `OSError` does too (D-068),
+and in-process `AttributeError` does too (D-069); an inner
 adapter exception on POST `/results` also
 returns the original result (D-056); GET `/manifest` and
 GET `/search-space` inner adapter exceptions return 503
@@ -81,8 +82,9 @@ class HostError(RuntimeError):
     (4xx analog) also returns the original (D-065). In-process
     `ValueError` also returns the original (D-066). In-process
     `TypeError` also returns the original (D-067). In-process
-    `OSError` also returns the original (D-068). Direct
-    `report_result()` still raises. `AttributeError` still raises.
+    `OSError` also returns the original (D-068). In-process
+    `AttributeError` also returns the original (D-069). Direct
+    `report_result()` still raises. `KeyError` still raises.
     """
 
     def __init__(self, message: str, *, code: str = "host_error") -> None:
@@ -320,7 +322,7 @@ class HostRunner:
         )
 
     def _invoke_host(self, spec: ExperimentSpec) -> ExperimentResult:
-        """Run then report; timeout / HostError / RuntimeError / ValueError / TypeError / OSError keeps original.
+        """Run then report; timeout / HostError / RuntimeError / ValueError / TypeError / OSError / AttributeError keeps original.
 
         HostRunner always calls `report_result` after `run_experiment`.
         Constructor timeout is not declared wall time (D-043) — KAV
@@ -332,8 +334,9 @@ class HostRunner:
         (D-064); in-process `RuntimeError` (4xx analog) does too
         (D-065); in-process `ValueError` does too (D-066);
         in-process `TypeError` does too (D-067); in-process
-        `OSError` does too (D-068). Direct
-        in-process `report_result()` still raises. `AttributeError`
+        `OSError` does too (D-068); in-process `AttributeError`
+        does too (D-069). Direct
+        in-process `report_result()` still raises. `KeyError`
         still raises. Completing reports still return the reported result.
         """
         manifest = self.memory.get_manifest()
@@ -351,6 +354,8 @@ class HostRunner:
         except TypeError:
             return raw
         except OSError:
+            return raw
+        except AttributeError:
             return raw
 
     def _wall_seconds(self, spec: ExperimentSpec) -> int | None:

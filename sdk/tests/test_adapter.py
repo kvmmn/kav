@@ -1,4 +1,4 @@
-"""Tests for Host Adapter v0.1 (D-025) and event-driven dispatch (D-030 / D-039 / D-063 / D-064 / D-065 / D-066 / D-067 / D-068)."""
+"""Tests for Host Adapter v0.1 (D-025) and event-driven dispatch (D-030 / D-039 / D-063 / D-064 / D-065 / D-066 / D-067 / D-068 / D-069)."""
 import threading
 import time
 
@@ -428,17 +428,71 @@ def test_direct_report_os_error_still_raises():
         host.report_result(completed)
 
 
-def test_host_runner_report_attribute_error_still_raises(mem):
-    class BoomAttr(_OSErrorReport):
-        def report_result(self, result):
-            raise AttributeError("results host missing handler")
+class _AttributeErrorReport:
+    """In-process adapter whose report_result raises AttributeError (D-069)."""
 
+    def __init__(self, inner):
+        self._inner = inner
+
+    def manifest(self):
+        return self._inner.manifest()
+
+    def search_space(self):
+        return self._inner.search_space()
+
+    def run_experiment(self, spec):
+        return self._inner.run_experiment(spec)
+
+    def report_result(self, result):
+        raise AttributeError("results host missing handler")
+
+
+def test_host_runner_report_attribute_error_is_ingested(mem):
     inner = SimulatedHost(manifest(), space(), true_metric)
-    runner = HostRunner(mem, BoomAttr(inner))
+    runner = HostRunner(mem, _AttributeErrorReport(inner))
     runner.attach()
     tools = {t.__name__: t for t in make_kav_tools(mem)}
     tools["issue_spec"](spec("exp-ada198").model_dump_json())
+    assert runner.drain_pending() == 1
+    row = mem.get_experiment("exp-ada198")
+    assert row["status"] == "completed"
+    assert row["metric_value"] == pytest.approx(true_metric({"lr": 0.02}))
+    assert mem.pending_specs() == []
+    runner.close()
+
+
+def test_host_runner_report_attribute_error_does_not_rewrite_status(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, _AttributeErrorReport(inner))
+    runner.attach()
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    tools["issue_spec"](spec("exp-ada199").model_dump_json())
+    assert runner.drain_pending() == 1
+    row = mem.get_experiment("exp-ada199")
+    assert row["status"] != "timeout"
+    assert row["status"] != "failed"
+    runner.close()
+
+
+def test_direct_report_attribute_error_still_raises():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    host = _AttributeErrorReport(inner)
+    completed = host.run_experiment(spec("exp-ada200"))
     with pytest.raises(AttributeError, match="results host missing handler"):
+        host.report_result(completed)
+
+
+def test_host_runner_report_key_error_still_raises(mem):
+    class BoomKey(_AttributeErrorReport):
+        def report_result(self, result):
+            raise KeyError("results host missing key")
+
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, BoomKey(inner))
+    runner.attach()
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    tools["issue_spec"](spec("exp-ada203").model_dump_json())
+    with pytest.raises(KeyError, match="results host missing key"):
         runner.drain_pending()
     runner.close()
 

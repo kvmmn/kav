@@ -30,7 +30,8 @@ In-process `HostRunner` maps the same constructor timeout on
 in-process `RuntimeError` (4xx analog) does too (D-065 / Law 1),
 and in-process `ValueError` does too (D-066 / Law 1),
 and in-process `TypeError` does too (D-067 / Law 1),
-and in-process `OSError` does too (D-068 / Law 1). An inner
+and in-process `OSError` does too (D-068 / Law 1),
+and in-process `AttributeError` does too (D-069 / Law 1). An inner
 adapter exception on POST `/results` also returns the original
 result (D-056 / Law 1) instead of HTTP 500. GET `/manifest` and
 GET `/search-space` map an inner adapter exception to 503
@@ -458,7 +459,8 @@ class HttpHostAdapter:
         in-process `RuntimeError` (4xx analog) does too (D-065),
         and in-process `ValueError` does too (D-066),
         and in-process `TypeError` does too (D-067),
-        and in-process `OSError` does too (D-068). An inner
+        and in-process `OSError` does too (D-068),
+        and in-process `AttributeError` does too (D-069). An inner
         adapter exception on POST `/results` also
         returns the original (D-056). GET `/manifest` and
         GET `/search-space` inner adapter exceptions return 503
@@ -525,7 +527,7 @@ class HttpHostAdapter:
             return _failed_host_result(spec, exc)
 
     def report_result(self, result: ExperimentResult) -> ExperimentResult:
-        """POST the result; 5xx / transport / timeout returns original (D-055 / D-062 / D-063 / D-064 / D-065 / D-066 / D-067 / D-068).
+        """POST the result; 5xx / transport / timeout returns original (D-055 / D-062 / D-063 / D-064 / D-065 / D-066 / D-067 / D-068 / D-069).
 
         HostRunner always calls this after `run_experiment`. A 5xx,
         `OSError` / `HTTPException`, or constructor `TimeoutError`
