@@ -1,4 +1,4 @@
-"""Tests for Host Adapter v0.1 (D-025) and event-driven dispatch (D-030 / D-039 / D-063 / D-064 / D-065 / D-066 / D-067 / D-068 / D-069 / D-070)."""
+"""Tests for Host Adapter v0.1 (D-025) and event-driven dispatch (D-030 / D-039 / D-063 / D-064 / D-065 / D-066 / D-067 / D-068 / D-069 / D-070 / D-071)."""
 import threading
 import time
 
@@ -536,17 +536,71 @@ def test_direct_report_key_error_still_raises():
         host.report_result(completed)
 
 
-def test_host_runner_report_index_error_still_raises(mem):
-    class BoomIndex(_KeyErrorReport):
-        def report_result(self, result):
-            raise IndexError("results host missing index")
+class _IndexErrorReport:
+    """In-process adapter whose report_result raises IndexError (D-071)."""
 
+    def __init__(self, inner):
+        self._inner = inner
+
+    def manifest(self):
+        return self._inner.manifest()
+
+    def search_space(self):
+        return self._inner.search_space()
+
+    def run_experiment(self, spec):
+        return self._inner.run_experiment(spec)
+
+    def report_result(self, result):
+        raise IndexError("results host missing index")
+
+
+def test_host_runner_report_index_error_is_ingested(mem):
     inner = SimulatedHost(manifest(), space(), true_metric)
-    runner = HostRunner(mem, BoomIndex(inner))
+    runner = HostRunner(mem, _IndexErrorReport(inner))
     runner.attach()
     tools = {t.__name__: t for t in make_kav_tools(mem)}
     tools["issue_spec"](spec("exp-ada206").model_dump_json())
+    assert runner.drain_pending() == 1
+    row = mem.get_experiment("exp-ada206")
+    assert row["status"] == "completed"
+    assert row["metric_value"] == pytest.approx(true_metric({"lr": 0.02}))
+    assert mem.pending_specs() == []
+    runner.close()
+
+
+def test_host_runner_report_index_error_does_not_rewrite_status(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, _IndexErrorReport(inner))
+    runner.attach()
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    tools["issue_spec"](spec("exp-ada207").model_dump_json())
+    assert runner.drain_pending() == 1
+    row = mem.get_experiment("exp-ada207")
+    assert row["status"] != "timeout"
+    assert row["status"] != "failed"
+    runner.close()
+
+
+def test_direct_report_index_error_still_raises():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    host = _IndexErrorReport(inner)
+    completed = host.run_experiment(spec("exp-ada208"))
     with pytest.raises(IndexError, match="results host missing index"):
+        host.report_result(completed)
+
+
+def test_host_runner_report_name_error_still_raises(mem):
+    class BoomName(_IndexErrorReport):
+        def report_result(self, result):
+            raise NameError("results host missing name")
+
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, BoomName(inner))
+    runner.attach()
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    tools["issue_spec"](spec("exp-ada209").model_dump_json())
+    with pytest.raises(NameError, match="results host missing name"):
         runner.drain_pending()
     runner.close()
 
