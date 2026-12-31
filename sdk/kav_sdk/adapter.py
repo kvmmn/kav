@@ -34,7 +34,8 @@ and in-process `OSError` does too (D-068),
 and in-process `AttributeError` does too (D-069),
 and in-process `KeyError` does too (D-070),
 and in-process `IndexError` does too (D-071),
-and in-process `NameError` does too (D-072); an inner
+and in-process `NameError` does too (D-072),
+and in-process `ImportError` does too (D-073); an inner
 adapter exception on POST `/results` also
 returns the original result (D-056); GET `/manifest` and
 GET `/search-space` inner adapter exceptions return 503
@@ -89,8 +90,9 @@ class HostError(RuntimeError):
     `AttributeError` also returns the original (D-069). In-process
     `KeyError` also returns the original (D-070). In-process
     `IndexError` also returns the original (D-071). In-process
-    `NameError` also returns the original (D-072). Direct
-    `report_result()` still raises. `ImportError` still raises.
+    `NameError` also returns the original (D-072). In-process
+    `ImportError` also returns the original (D-073). Direct
+    `report_result()` still raises. `SyntaxError` still raises.
     """
 
     def __init__(self, message: str, *, code: str = "host_error") -> None:
@@ -328,7 +330,7 @@ class HostRunner:
         )
 
     def _invoke_host(self, spec: ExperimentSpec) -> ExperimentResult:
-        """Run then report; timeout / HostError / RuntimeError / ValueError / TypeError / OSError / AttributeError / KeyError / IndexError / NameError keeps original.
+        """Run then report; timeout / HostError / RuntimeError / ValueError / TypeError / OSError / AttributeError / KeyError / IndexError / NameError / ImportError keeps original.
 
         HostRunner always calls `report_result` after `run_experiment`.
         Constructor timeout is not declared wall time (D-043) — KAV
@@ -344,8 +346,9 @@ class HostRunner:
         does too (D-069); in-process `KeyError`
         does too (D-070); in-process `IndexError`
         does too (D-071); in-process `NameError`
-        does too (D-072). Direct
-        in-process `report_result()` still raises. `ImportError`
+        does too (D-072); in-process `ImportError`
+        does too (D-073). Direct
+        in-process `report_result()` still raises. `SyntaxError`
         still raises. Completing reports still return the reported result.
         """
         manifest = self.memory.get_manifest()
@@ -371,6 +374,8 @@ class HostRunner:
         except IndexError:
             return raw
         except NameError:
+            return raw
+        except ImportError:
             return raw
 
     def _wall_seconds(self, spec: ExperimentSpec) -> int | None:

@@ -73,7 +73,8 @@ YOUR LOOP:
   AttributeError does too (D-069); in-process
   KeyError does too (D-070); in-process
   IndexError does too (D-071); in-process
-  NameError does too (D-072). An inner
+  NameError does too (D-072); in-process
+  ImportError does too (D-073). An inner
   adapter exception on POST /results also returns
   the original result (D-056). GET /manifest and GET /search-space
   inner adapter exceptions return 503 host_error (D-057).   Direct
