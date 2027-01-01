@@ -74,7 +74,8 @@ YOUR LOOP:
   KeyError does too (D-070); in-process
   IndexError does too (D-071); in-process
   NameError does too (D-072); in-process
-  ImportError does too (D-073). An inner
+  ImportError does too (D-073); in-process
+  SyntaxError does too (D-074). An inner
   adapter exception on POST /results also returns
   the original result (D-056). GET /manifest and GET /search-space
   inner adapter exceptions return 503 host_error (D-057).   Direct
