@@ -1,4 +1,4 @@
-"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-074)."""
+"""Tests for HTTP/OpenAPI adapter projection (D-026, D-043–D-075)."""
 import time
 
 import pytest

@@ -36,7 +36,8 @@ and in-process `KeyError` does too (D-070),
 and in-process `IndexError` does too (D-071),
 and in-process `NameError` does too (D-072),
 and in-process `ImportError` does too (D-073),
-and in-process `SyntaxError` does too (D-074); an inner
+and in-process `SyntaxError` does too (D-074),
+and in-process `MemoryError` does too (D-075); an inner
 adapter exception on POST `/results` also
 returns the original result (D-056); GET `/manifest` and
 GET `/search-space` inner adapter exceptions return 503
@@ -93,8 +94,9 @@ class HostError(RuntimeError):
     `IndexError` also returns the original (D-071). In-process
     `NameError` also returns the original (D-072). In-process
     `ImportError` also returns the original (D-073). In-process
-    `SyntaxError` also returns the original (D-074). Direct
-    `report_result()` still raises. `MemoryError` still raises.
+    `SyntaxError` also returns the original (D-074). In-process
+    `MemoryError` also returns the original (D-075). Direct
+    `report_result()` still raises. `SystemError` still raises.
     """
 
     def __init__(self, message: str, *, code: str = "host_error") -> None:
@@ -332,7 +334,7 @@ class HostRunner:
         )
 
     def _invoke_host(self, spec: ExperimentSpec) -> ExperimentResult:
-        """Run then report; timeout / HostError / RuntimeError / ValueError / TypeError / OSError / AttributeError / KeyError / IndexError / NameError / ImportError / SyntaxError keeps original.
+        """Run then report; timeout / HostError / RuntimeError / ValueError / TypeError / OSError / AttributeError / KeyError / IndexError / NameError / ImportError / SyntaxError / MemoryError keeps original.
 
         HostRunner always calls `report_result` after `run_experiment`.
         Constructor timeout is not declared wall time (D-043) — KAV
@@ -350,8 +352,9 @@ class HostRunner:
         does too (D-071); in-process `NameError`
         does too (D-072); in-process `ImportError`
         does too (D-073); in-process `SyntaxError`
-        does too (D-074). Direct
-        in-process `report_result()` still raises. `MemoryError`
+        does too (D-074); in-process `MemoryError`
+        does too (D-075). Direct
+        in-process `report_result()` still raises. `SystemError`
         still raises. Completing reports still return the reported result.
         """
         manifest = self.memory.get_manifest()
@@ -381,6 +384,8 @@ class HostRunner:
         except ImportError:
             return raw
         except SyntaxError:
+            return raw
+        except MemoryError:
             return raw
 
     def _wall_seconds(self, spec: ExperimentSpec) -> int | None:

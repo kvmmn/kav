@@ -1,4 +1,4 @@
-"""Tests for Host Adapter v0.1 (D-025) and event-driven dispatch (D-030 / D-039 / D-063 / D-064 / D-065 / D-066 / D-067 / D-068 / D-069 / D-070 / D-071 / D-072 / D-073 / D-074)."""
+"""Tests for Host Adapter v0.1 (D-025) and event-driven dispatch (D-030 / D-039 / D-063 / D-064 / D-065 / D-066 / D-067 / D-068 / D-069 / D-070 / D-071 / D-072 / D-073 / D-074 / D-075)."""
 import threading
 import time
 
@@ -752,17 +752,71 @@ def test_direct_report_syntax_error_still_raises():
         host.report_result(completed)
 
 
-def test_host_runner_report_memory_error_still_raises(mem):
-    class BoomMemory(_SyntaxErrorReport):
-        def report_result(self, result):
-            raise MemoryError("results host missing memory")
+class _MemoryErrorReport:
+    """In-process adapter whose report_result raises MemoryError (D-075)."""
 
+    def __init__(self, inner):
+        self._inner = inner
+
+    def manifest(self):
+        return self._inner.manifest()
+
+    def search_space(self):
+        return self._inner.search_space()
+
+    def run_experiment(self, spec):
+        return self._inner.run_experiment(spec)
+
+    def report_result(self, result):
+        raise MemoryError("results host missing memory")
+
+
+def test_host_runner_report_memory_error_is_ingested(mem):
     inner = SimulatedHost(manifest(), space(), true_metric)
-    runner = HostRunner(mem, BoomMemory(inner))
+    runner = HostRunner(mem, _MemoryErrorReport(inner))
     runner.attach()
     tools = {t.__name__: t for t in make_kav_tools(mem)}
-    tools["issue_spec"](spec("exp-ada220").model_dump_json())
+    tools["issue_spec"](spec("exp-ada221").model_dump_json())
+    assert runner.drain_pending() == 1
+    row = mem.get_experiment("exp-ada221")
+    assert row["status"] == "completed"
+    assert row["metric_value"] == pytest.approx(true_metric({"lr": 0.02}))
+    assert mem.pending_specs() == []
+    runner.close()
+
+
+def test_host_runner_report_memory_error_does_not_rewrite_status(mem):
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, _MemoryErrorReport(inner))
+    runner.attach()
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    tools["issue_spec"](spec("exp-ada222").model_dump_json())
+    assert runner.drain_pending() == 1
+    row = mem.get_experiment("exp-ada222")
+    assert row["status"] != "timeout"
+    assert row["status"] != "failed"
+    runner.close()
+
+
+def test_direct_report_memory_error_still_raises():
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    host = _MemoryErrorReport(inner)
+    completed = host.run_experiment(spec("exp-ada223"))
     with pytest.raises(MemoryError, match="results host missing memory"):
+        host.report_result(completed)
+
+
+def test_host_runner_report_system_error_still_raises(mem):
+    class BoomSystem(_MemoryErrorReport):
+        def report_result(self, result):
+            raise SystemError("results host missing system")
+
+    inner = SimulatedHost(manifest(), space(), true_metric)
+    runner = HostRunner(mem, BoomSystem(inner))
+    runner.attach()
+    tools = {t.__name__: t for t in make_kav_tools(mem)}
+    tools["issue_spec"](spec("exp-ada224").model_dump_json())
+    with pytest.raises(SystemError, match="results host missing system"):
         runner.drain_pending()
     runner.close()
 
